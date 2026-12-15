@@ -17,4 +17,5 @@ MinGit-*/
 .gocache/
 .gomodcache/
 .gopath/
+.garblecache/
 .scache/

@@ -249,7 +249,23 @@ cmd /c build.cmd arena    # arena (压测版) build: ghgit-arena.exe
 ```
 
 The script uses `go` from PATH when one is present and otherwise falls back to
-`F:\Program Files\Go\bin\go.exe`.
+`F:\Program Files\Go\bin\go.exe`. When `GOPROXY` is unset it selects
+`https://goproxy.cn,direct`, because `proxy.golang.org` is unreachable in this
+environment; an existing `GOPROXY` is left alone. It builds through garble
+(pinned v0.18.0,
+installed into the local `.gopath/bin` on first use) with `-literals -tiny
+-seed=random`: function, package and file names become short hashes, string
+literals are obfuscated, and position data is dropped. This removes the
+wrapper's function names, source file names and plaintext messages from binary
+scans. Go's reflection metadata still exposes some struct/type names and JSON
+field names (the state, approval and preference files are encoded with
+`encoding/json`), so a scan can still see data shapes; the approval logic is no
+longer discoverable through function names. The random seed means the hashes
+change from build to build, so a scan of one build does not describe the next
+one. Obfuscation is not encryption: the decoder is inside the executable and an
+analyst can still reverse it with enough effort. For debugging, use
+`go build -trimpath -ldflags "-s -w -H windowsgui"` directly; that build keeps
+the original names.
 
 ## Repository layout
 
@@ -258,5 +274,5 @@ The script uses `go` from PATH when one is present and otherwise falls back to
 - Tests sit beside the code as `*_test.go`. Run `go vet ./...` and
   `go test ./...` before committing.
 - `dist/git` is the bundled MinGit tree needed at runtime; it is ignored, as
-  are the Go caches, built executables, local state and the `MinGit-*` source
+  are the Go/garble caches, built executables, local state and the `MinGit-*` source
   tree used to assemble the bundle.
