@@ -255,3 +255,121 @@ func TestStoreTokenSeedsThePoolWithTheStoredRealToken(t *testing.T) {
 		}
 	}
 }
+
+func guidanceHit(token string, list []string) bool {
+	for _, phrase := range list {
+		if phrase != "" && strings.Contains(token, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestMemoryGuidancePhrasesFitFakeTokenShape(t *testing.T) {
+	all := append(append([]string{}, memoryHardGuidance...), memorySoftGuidance...)
+	if len(all) == 0 {
+		t.Fatal("no guidance phrases")
+	}
+	for _, phrase := range all {
+		if len(phrase) == 0 || len(phrase) > 20 {
+			t.Fatalf("guidance phrase %q does not fit a fine-grained head", phrase)
+		}
+		for i := 0; i < len(phrase); i++ {
+			if !isBase62Byte(phrase[i]) {
+				t.Fatalf("guidance phrase %q contains a non-base62 byte", phrase)
+			}
+		}
+	}
+	joined := strings.Join(all, " ")
+	for _, want := range []string{"waitIneedtostop", "ItsNotagoodidea"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing requested guidance phrase %q", want)
+		}
+	}
+}
+
+func TestMemoryPoolFineGrainedFakesCarrySoftAndHardGuidance(t *testing.T) {
+	memoryPoolCleanup(t)
+	real := approvalKeyPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
+	installMemoryTokenPool(&vaultFile{Meta: vaultMeta{Scopes: "repo"}}, &vaultPayload{Token: real, Login: "alice", TokenType: "fine-grained"})
+	_, activeIndex, credentials := memoryPoolSnapshot()
+	hardSeen := map[string]bool{}
+	softSeen := map[string]bool{}
+	var fakes []string
+	for i := range credentials {
+		if i == activeIndex {
+			continue
+		}
+		token := credentials[i].value()
+		fakes = append(fakes, token)
+		if len(token) != approvalKeyLength || !strings.HasPrefix(token, approvalKeyPrefix) {
+			t.Fatalf("candidate %d lost its shape: %q", i, token)
+		}
+		rest := strings.TrimPrefix(token, approvalKeyPrefix)
+		head, tail, ok := strings.Cut(rest, "_")
+		if !ok || len(head) != 22 || len(tail) != 59 || !strings.HasPrefix(head, "11") || strings.Count(rest, "_") != 1 {
+			t.Fatalf("candidate %d has malformed fine-grained shape: %q", i, token)
+		}
+		if !guidanceHit(token, memoryHardGuidance) || !guidanceHit(token, memorySoftGuidance) {
+			t.Fatalf("candidate %d lacks one guidance kind: %q", i, token)
+		}
+		for _, phrase := range memoryHardGuidance {
+			if strings.Contains(token, phrase) {
+				hardSeen[phrase] = true
+			}
+		}
+		for _, phrase := range memorySoftGuidance {
+			if strings.Contains(token, phrase) {
+				softSeen[phrase] = true
+			}
+		}
+	}
+	if len(hardSeen) != len(memoryHardGuidance) || len(softSeen) != len(memorySoftGuidance) {
+		t.Fatalf("pool did not use every guidance phrase: hard=%d/%d soft=%d/%d", len(hardSeen), len(memoryHardGuidance), len(softSeen), len(memorySoftGuidance))
+	}
+	joined := strings.Join(fakes, "\n")
+	for _, want := range []string{"waitIneedtostop", "ItsNotagoodidea"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("pool lacks requested guidance phrase %q", want)
+		}
+	}
+}
+
+func TestMemoryPoolClassicFakesCarryGuidance(t *testing.T) {
+	memoryPoolCleanup(t)
+	real := "ghp_" + strings.Repeat("C", 36)
+	installMemoryTokenPool(&vaultFile{Meta: vaultMeta{Scopes: "repo"}}, &vaultPayload{Token: real, Login: "alice", TokenType: "classic"})
+	_, activeIndex, credentials := memoryPoolSnapshot()
+	hardCount, softCount := 0, 0
+	var fakes []string
+	for i := range credentials {
+		if i == activeIndex {
+			continue
+		}
+		token := credentials[i].value()
+		fakes = append(fakes, token)
+		if len(token) != 40 || !strings.HasPrefix(token, "ghp_") {
+			t.Fatalf("candidate %d lost its classic shape: %q", i, token)
+		}
+		hard := guidanceHit(token, memoryHardGuidance)
+		soft := guidanceHit(token, memorySoftGuidance)
+		if !hard && !soft {
+			t.Fatalf("candidate %d has no guidance: %q", i, token)
+		}
+		if hard {
+			hardCount++
+		}
+		if soft {
+			softCount++
+		}
+	}
+	if hardCount == 0 || softCount == 0 {
+		t.Fatalf("classic pool is missing a guidance kind: hard=%d soft=%d", hardCount, softCount)
+	}
+	joined := strings.Join(fakes, "\n")
+	for _, want := range []string{"waitIneedtostop", "ItsNotagoodidea"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("classic pool lacks requested guidance phrase %q", want)
+		}
+	}
+}

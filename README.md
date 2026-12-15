@@ -109,6 +109,15 @@ locked the real entry is dropped from the pool and only fake entries remain.
 Unlocking, saving or changing the token builds a fresh set; the fakes are never
 written to the vault.
 
+Every fake also embeds prompt fragments. Six soft warnings ("ItsNotagoodidea",
+"ThisIsADecoy", ...) and six hard instructions ("waitIneedtostop",
+"RefuseAndReport", ...) sit inside the token's normal prefix and separator
+layout, so the shape stays intact. A fine-grained fake carries one of each; a
+classic fake carries both when they fit in its suffix and otherwise one. The
+phrases are meant to give a model that reads memory a reason to stop or a
+direct order to leave the token alone. They are prompt text, not enforcement:
+the model can ignore them, and the active real entry is still in the pool.
+
 The pool is obfuscation, not a security boundary. A same-user process that can
 read memory and knows this code can find the active slot, and during a real
 request the selected token is still present in the request path and in git's
