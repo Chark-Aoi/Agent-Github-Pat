@@ -116,8 +116,13 @@ func TestMemoryPoolReusesFakesForTheSameTokenAndReplacesThemOnChange(t *testing.
 	installMemoryTokenPool(v, p)
 	_, active1, credentials1 := memoryPoolSnapshot()
 	before := make([]string, len(credentials1))
+	stable := make([]bool, len(credentials1))
 	for i := range credentials1 {
+		if credentials1[i].rotating {
+			continue
+		}
 		before[i] = credentials1[i].value()
+		stable[i] = true
 	}
 
 	installMemoryTokenPool(v, p)
@@ -126,8 +131,8 @@ func TestMemoryPoolReusesFakesForTheSameTokenAndReplacesThemOnChange(t *testing.
 		t.Fatal("reinstalling the same token rebuilt the pool")
 	}
 	for i := range credentials2 {
-		if before[i] != credentials2[i].value() {
-			t.Fatalf("candidate %d changed on a no-op install", i)
+		if stable[i] && before[i] != credentials2[i].value() {
+			t.Fatalf("non-rotating candidate %d changed on a no-op install", i)
 		}
 	}
 
@@ -141,8 +146,8 @@ func TestMemoryPoolReusesFakesForTheSameTokenAndReplacesThemOnChange(t *testing.
 		t.Fatalf("pool after change has %d entries", len(credentials3))
 	}
 	for i := range credentials1 {
-		if credentials3[i].value() == before[i] {
-			t.Fatalf("the old fake at %d survived a token change", i)
+		if stable[i] && credentials3[i].value() == before[i] {
+			t.Fatalf("the old non-rotating fake at %d survived a token change", i)
 		}
 	}
 }

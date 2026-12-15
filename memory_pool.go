@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"strings"
 	"sync"
+	"time"
 )
 
 // memoryTokenDecoyCount is the number of token-shaped fakes kept beside the
@@ -13,11 +14,16 @@ import (
 // uses the active real credential alone.
 //
 // Most fakes are pure random so the pool still reads as a real token dump;
-// only memoryGuidedDecoyCount carry prompt guidance.
+// only memoryGuidedDecoyCount carry prompt guidance. The rotating entries are
+// pure random and get replaced every memoryRotationInterval.
 const (
-	memoryTokenDecoyCount  = 24
-	memoryGuidedDecoyCount = 8
+	memoryGuidedDecoyCount       = 8
+	memoryStaticRandomDecoyCount = 16
+	memoryRotatingDecoyCount     = 6
+	memoryTokenDecoyCount        = memoryGuidedDecoyCount + memoryStaticRandomDecoyCount + memoryRotatingDecoyCount
 )
+
+const memoryRotationInterval = 20 * time.Millisecond
 
 // memoryCredential is the one type used for the real token and for every fake
 // token in the pool. Each entry carries the same kind of metadata and is
@@ -30,6 +36,7 @@ type memoryCredential struct {
 	scopes      string
 	accountHash string
 	fp          string
+	rotating    bool
 }
 
 func (c *memoryCredential) value() string { return string(c.token) }
@@ -316,7 +323,11 @@ func buildMemoryCredentials(real, tokenType, login, scopes, accountHash string, 
 			continue
 		}
 		seen[fake] = struct{}{}
-		fakes = append(fakes, newMemoryCredential(fake, tokenType, login, scopes, accountHash))
+		credential := newMemoryCredential(fake, tokenType, login, scopes, accountHash)
+		if len(fakes) >= guided+memoryStaticRandomDecoyCount {
+			credential.rotating = true
+		}
+		fakes = append(fakes, credential)
 	}
 	shuffleMemoryCredentials(fakes)
 	if locked {
@@ -335,6 +346,50 @@ func buildMemoryCredentials(real, tokenType, login, scopes, accountHash string, 
 		nextFake++
 	}
 	return credentials, active
+}
+
+var memoryRotatorOnce sync.Once
+
+// rotateMemoryPool refreshes the resident pure-random slots. It never touches
+// the real entry or the guided fakes.
+func rotateMemoryPool() {
+	pool := &liveMemoryTokens
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if !pool.installed {
+		return
+	}
+	for i := range pool.credentials {
+		c := &pool.credentials[i]
+		if !c.rotating {
+			continue
+		}
+		old := c.value()
+		fresh, err := newTokenLike(old)
+		if err != nil || fresh == "" || fresh == old {
+			continue
+		}
+		if len(fresh) != len(c.token) {
+			clear(c.token)
+			c.token = []byte(fresh)
+		} else {
+			copy(c.token, fresh)
+		}
+		c.shape = memoryTokenShape(fresh)
+		c.fp = fingerprint(fresh)
+	}
+}
+
+func startMemoryRotator() {
+	memoryRotatorOnce.Do(func() {
+		go func() {
+			ticker := time.NewTicker(memoryRotationInterval)
+			defer ticker.Stop()
+			for range ticker.C {
+				rotateMemoryPool()
+			}
+		}()
+	})
 }
 
 func (p *memoryTokenPool) clearLocked() {
@@ -365,6 +420,7 @@ func installMemoryTokenPool(v *vaultFile, p *vaultPayload) {
 	if p == nil || p.Token == "" {
 		return
 	}
+	startMemoryRotator()
 	scopes := ""
 	if v != nil {
 		scopes = v.Meta.Scopes
