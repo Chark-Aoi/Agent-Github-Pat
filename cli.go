@@ -94,10 +94,15 @@ func cliToken(args []string) int {
 		line, _ := reader.ReadString('\n')
 		tok := strings.TrimSpace(line)
 		if isDecoy(tok) {
-			fmt.Fprintln(os.Stderr, L("ghgit token unlock: 那是诱饵令牌", "ghgit token unlock: that is the decoy token"))
+			reason := L("诱饵令牌被使用了", "decoy token used")
+			tripLock(reason)
+			fmt.Fprint(os.Stderr, lockSummary(reason))
 			return 7
 		}
 		if err := unlockVault(tok); err != nil {
+			if locked, reason := isLocked(); locked {
+				fmt.Fprint(os.Stderr, lockSummary(reason))
+			}
 			fmt.Fprintf(os.Stderr, "ghgit token unlock: %v\n", err)
 			return 1
 		}
@@ -144,8 +149,9 @@ func cliInit(args []string) int {
 	}
 
 	if isDecoy(token) {
-		tripLock(L("诱饵令牌被使用了", "decoy token used"))
-		fmt.Fprintln(os.Stderr, L("ghgit token init: 那是诱饵令牌，令牌库已被锁定", "ghgit token init: that was the decoy token; the vault is locked"))
+		reason := L("诱饵令牌被使用了", "decoy token used")
+		tripLock(reason)
+		fmt.Fprint(os.Stderr, lockSummary(reason))
 		return 7
 	}
 
@@ -169,6 +175,9 @@ func storeToken(token, mode string) (string, error) {
 	if mode != "dpapi" && mode != "passphrase" {
 		return "", fmt.Errorf("%s", L("--mode 只能是 dpapi 或 passphrase", "--mode must be dpapi or passphrase"))
 	}
+	if locked, _ := isLocked(); locked {
+		return "", ErrLocked
+	}
 
 	info, err := inspectToken(token)
 	if err != nil {
@@ -181,6 +190,17 @@ func storeToken(token, mode string) (string, error) {
 		if pass == "" {
 			return "", fmt.Errorf("%s", L("口令模式需要设置环境变量 GHTB_PASSPHRASE", "set GHTB_PASSPHRASE for passphrase mode"))
 		}
+	}
+
+	release, err := acquireStateMutex("vault", vaultMutexTimeout)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	// A lock can trip while the network call is in flight; check again under
+	// the vault lock so storing a token cannot overwrite a lock.
+	if locked, _ := isLocked(); locked {
+		return "", ErrLocked
 	}
 
 	v, err := sealPayload(&vaultPayload{Token: token, Login: info.Login}, mode, pass)
@@ -243,8 +263,8 @@ func cliWhoami() int {
 }
 
 func cliForget() int {
-	if err := os.Remove(vaultPath()); err != nil && !os.IsNotExist(err) {
-		fmt.Fprintf(os.Stderr, "ghgit forget: %v\n", err)
+	if err := forgetVault(); err != nil {
+		fmt.Fprintf(os.Stderr, "ghgit token forget: %v\n", err)
 		return 1
 	}
 	fmt.Println(L("令牌已移除", "token removed"))
@@ -263,6 +283,11 @@ func orDash(s string) string {
 // A locked vault yields ErrLocked and nothing else: no token, no partial
 // result, no way to read the secret out of a failed request.
 func currentToken() (string, error) {
+	release, err := acquireStateMutex("vault", vaultMutexTimeout)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	v, p, err := loadPayload()
 	if err != nil {
 		if os.IsNotExist(err) {

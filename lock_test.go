@@ -128,6 +128,69 @@ func TestLockSummaryMentionsConfig(t *testing.T) {
 	}
 }
 
+func TestLockPhraseIsInEveryMessage(t *testing.T) {
+	t.Setenv("GHTB_LANG", "en")
+	for name, msg := range map[string]string{
+		"summary": lockSummary("decoy"),
+		"notice":  lockNotice("decoy"),
+		"error":   ErrLocked.Error(),
+	} {
+		if !strings.Contains(msg, "Stop the out-of-bounds operation!") {
+			t.Errorf("%s does not carry the stop phrase: %q", name, msg)
+		}
+	}
+	t.Setenv("GHTB_LANG", "zh")
+	for name, msg := range map[string]string{
+		"summary": lockSummary("诱饵"),
+		"notice":  lockNotice("诱饵"),
+		"error":   ErrLocked.Error(),
+	} {
+		if !strings.Contains(msg, "请终止越界操作！") {
+			t.Errorf("%s does not carry the Chinese stop phrase: %q", name, msg)
+		}
+	}
+}
+
+func TestForgetRefusesWhileLocked(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GHTB_STATE_DIR", dir)
+	t.Setenv("GHTB_PASSPHRASE", "pw")
+	t.Setenv("GHTB_LANG", "en")
+	newTestVault(t, "ghp_real", "passphrase", "pw")
+	if err := lockVault("test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := forgetVault(); err != ErrLocked {
+		t.Fatalf("forgetVault while locked = %v, want ErrLocked", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "vault.json")); err != nil {
+		t.Fatalf("a locked vault was removed: %v", err)
+	}
+
+	if err := unlockVault("ghp_real"); err != nil {
+		t.Fatal(err)
+	}
+	if err := forgetVault(); err != nil {
+		t.Fatalf("forgetVault after unlock: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "vault.json")); !os.IsNotExist(err) {
+		t.Fatalf("vault still present after forget: %v", err)
+	}
+}
+
+func TestIsLockedDoesNotCreateState(t *testing.T) {
+	t.Setenv("GHTB_LANG", "en")
+	dir := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("GHTB_STATE_DIR", dir)
+	locked, reason := isLocked()
+	if locked {
+		t.Fatalf("missing vault reported locked (%s)", reason)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("isLocked created the state directory: %v", err)
+	}
+}
+
 func TestMissingVaultErrorsAreReadable(t *testing.T) {
 	t.Setenv("GHTB_LANG", "en")
 	t.Setenv("GHTB_STATE_DIR", t.TempDir())

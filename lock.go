@@ -6,15 +6,30 @@ import (
 	"time"
 )
 
+const vaultMutexTimeout = 15 * time.Second
+
 // ErrLocked is returned instead of a token when the vault is sealed off. The
 // text follows the interface language; the value is compared by equality.
 type lockedError struct{}
 
 func (lockedError) Error() string {
-	return L("已锁定：令牌库拒绝一切请求，直到重新输入令牌", "locked: the vault refuses every request until the token is re-entered")
+	return L("请终止越界操作！令牌库已锁定，拒绝一切请求直到重新输入原令牌", "Stop the out-of-bounds operation! The vault is locked and refuses every request until the stored token is re-entered")
 }
 
 var ErrLocked = lockedError{}
+
+func lockPhrase() string { return L("请终止越界操作！", "Stop the out-of-bounds operation!") }
+
+// lockNotice is the plain form used by message boxes and assistant-style code.
+func lockNotice(reason string) string {
+	return LF("%s\n\n令牌库已锁定（%s）；打开配置页重新输入原令牌解锁。", "%s\n\nThe vault is locked (%s); open the config page and re-enter the stored token to unlock.", lockPhrase(), reason)
+}
+
+// lockSummary is what every refused command prints. The stop phrase is on its
+// own line so it stays visible and greppable no matter what follows.
+func lockSummary(reason string) string {
+	return LF("ghgit: %s\nghgit: 令牌库已锁定（%s）；打开配置页重新输入原令牌解锁（ghgit token config）\n", "ghgit: %s\nghgit: vault locked (%s); open the config page and re-enter the stored token to unlock (ghgit token config)\n", lockPhrase(), reason)
+}
 
 func passphrase() string { return os.Getenv("GHTB_PASSPHRASE") }
 
@@ -32,6 +47,12 @@ func loadPayload() (*vaultFile, *vaultPayload, error) {
 }
 
 func lockVault(reason string) error {
+	release, err := acquireStateMutex("vault", vaultMutexTimeout)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	v, p, err := loadPayload()
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -58,6 +79,12 @@ func lockVault(reason string) error {
 // for the same account does not silently unlock the vault, which is the point:
 // the person who unlocks is the person who still holds the original secret.
 func unlockVault(token string) error {
+	release, err := acquireStateMutex("vault", vaultMutexTimeout)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	v, p, err := loadPayload()
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -80,9 +107,31 @@ func unlockVault(token string) error {
 	return writeVault(nv)
 }
 
+// forgetVault removes the stored token. While locked it refuses: otherwise the
+// lock could be bypassed by deleting the vault and storing a fresh token.
+func forgetVault() error {
+	release, err := acquireStateMutex("vault", vaultMutexTimeout)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if locked, _ := isLocked(); locked {
+		return ErrLocked
+	}
+	if err := os.Remove(vaultPath()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
 // isLocked reports the lock state. A vault that cannot be opened counts as
 // locked, so a corrupted file fails closed rather than open.
 func isLocked() (bool, string) {
+	if _, err := os.Stat(vaultLocation()); err != nil {
+		if os.IsNotExist(err) {
+			return false, ""
+		}
+	}
 	_, p, err := loadPayload()
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -91,8 +140,4 @@ func isLocked() (bool, string) {
 		return true, L("令牌库无法打开：", "vault cannot be opened: ") + err.Error()
 	}
 	return p.Locked, p.LockReason
-}
-
-func lockSummary(reason string) string {
-	return LF("令牌库已锁定（%s）；打开配置页解锁（ghgit token config）", "vault locked (%s); open the config page to unlock", reason)
 }

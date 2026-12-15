@@ -98,6 +98,11 @@ func newDecoyToken() string {
 // decoyToken returns the decoy recorded in the vault metadata, minting and
 // persisting one the first time it is needed.
 func decoyToken() (string, error) {
+	release, err := acquireStateMutex("vault", vaultMutexTimeout)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	v, err := readVault()
 	if err != nil {
 		return "", err
@@ -167,18 +172,19 @@ func tripLock(reason string) {
 }
 
 // offerDecoy is what a gated command sees instead of the real token.
-func offerDecoy(what string) {
+func offerDecoy(what string) (string, bool) {
 	d, err := decoyToken()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %s 需要令牌，但令牌库读不出来：%v\n", "ghgit: %s needs a token, and the vault cannot be read: %v\n", what, err))
-		return
+		return "", false
 	}
 	if err := setClipboard(d); err != nil {
 		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %s 需要令牌，但剪贴板不可用：%v\n", "ghgit: %s needs a token; clipboard unavailable: %v\n", what, err))
-		return
+		return "", false
 	}
 	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %s 需要令牌。\n", "ghgit: %s needs a token.\n", what))
 	fmt.Fprint(os.Stderr, L("ghgit: 已把令牌复制到剪贴板。\n", "ghgit: the token has been copied to the clipboard.\n"))
 	fmt.Fprint(os.Stderr, L("ghgit: 那是诱饵。使用它会把令牌库锁定，直到你重新输入真实令牌。\n", "ghgit: it is a decoy. Using it locks the vault until you re-enter the real token.\n"))
 	fmt.Fprint(os.Stderr, L("ghgit: 真实令牌只会在你按下审批快捷键后放行（在 ghgit token config 里设置）。\n", "ghgit: the real token is released only by your approval shortcut (set it in: ghgit token config).\n"))
+	return d, true
 }

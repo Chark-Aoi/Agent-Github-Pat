@@ -138,6 +138,11 @@ func defaultHotkeyHash() string {
 
 // setHotkeyHash seals a new shortcut hash into the vault.
 func setHotkeyHash(h string) error {
+	release, err := acquireStateMutex("vault", vaultMutexTimeout)
+	if err != nil {
+		return err
+	}
+	defer release()
 	v, p, err := loadPayload()
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -147,6 +152,9 @@ func setHotkeyHash(h string) error {
 			return errors.New(L("尚未保存令牌，没有地方保存快捷键；请先保存令牌", "no token stored yet, so there is nowhere to keep the shortcut; save a token first"))
 		}
 		return err
+	}
+	if p.Locked {
+		return ErrLocked
 	}
 	p.HotkeyHash = h
 	nv, err := sealPayload(p, v.Mode, passphrase())

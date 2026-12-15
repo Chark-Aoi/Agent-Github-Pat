@@ -31,6 +31,10 @@ type Classification struct {
 	Tier   Tier
 	Reason string
 	Danger bool
+	// NeedsToken marks an operation that hands the credential to git. Every
+	// push does, even a routine one: the gate is about the credential, not
+	// about whether the branch happens to be protected.
+	NeedsToken bool
 }
 
 var globalOptsWithValue = map[string]bool{
@@ -99,8 +103,8 @@ func hasAny(args []string, needles ...string) bool {
 }
 
 // protectedBranches are the refs a rewrite would be visible to everyone on.
-// A normal push to one of them is still a cloud change worth a pause; a push to
-// a scratch branch is not.
+// Danger records that kind of mistake for the audit entry and the prompt; it no
+// longer decides whether the push is gated. Every push is.
 var protectedBranches = map[string]bool{
 	"main": true, "master": true, "trunk": true, "develop": true, "release": true,
 }
@@ -114,9 +118,10 @@ func protectedBranch(name string) bool {
 	return protectedBranches[strings.ToLower(name)]
 }
 
-// pushTarget guesses which branch a push would update, so the caller can tell a
-// scratch branch from the default one. It is deliberately conservative: when the
-// destination cannot be worked out it returns "" and nothing is gated.
+// pushTarget guesses which branch a push would update, so the audit entry can
+// tell a scratch branch from the default one. It is deliberately conservative:
+// when the destination cannot be worked out it returns "" and Danger stays
+// false, but the push is still gated.
 func pushTarget(rest []string) string {
 	var positional []string
 	for _, a := range rest {
@@ -175,12 +180,12 @@ func classify(args []string) Classification {
 
 	case sub == "push":
 		if hasAny(rest, "--force", "-f", "--delete", "-d", "--mirror", "--prune", "--force-with-lease") {
-			return Classification{Tier: TierRemoteWrite, Reason: L("强推／删除远程引用", "force push / remote delete"), Danger: true}
+			return Classification{Tier: TierRemoteWrite, Reason: L("强推／删除远程引用", "force push / remote delete"), Danger: true, NeedsToken: true}
 		}
 		if target := pushTarget(rest); protectedBranch(target) {
-			return Classification{Tier: TierRemoteWrite, Reason: L("推送分支 "+target, "push to "+target), Danger: true}
+			return Classification{Tier: TierRemoteWrite, Reason: L("推送分支 "+target, "push to "+target), Danger: true, NeedsToken: true}
 		}
-		return Classification{Tier: TierRemoteWrite, Reason: L("推送", "push")}
+		return Classification{Tier: TierRemoteWrite, Reason: L("推送", "push"), NeedsToken: true}
 
 	case sub == "remote":
 		if len(rest) == 0 || hasAny(rest, "-v", "--verbose", "show", "get-url") {

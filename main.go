@@ -23,6 +23,12 @@ func approvalSummary(cls Classification, args []string) string {
 	return LF("%s（%s）：\n\n%s", "%s (%s):\n\n%s", kind, cls.Reason, cmd)
 }
 
+// isRecoveryCommand lists the two ways back from a lock: the config page and
+// the unlock command. Everything else is refused while the vault is locked.
+func isRecoveryCommand(args []string) bool {
+	return len(args) >= 2 && args[0] == "token" && (args[1] == "config" || args[1] == "unlock")
+}
+
 func main() {
 	args := os.Args[1:]
 
@@ -42,6 +48,34 @@ func main() {
 			uiLog("launched from the desktop")
 			os.Exit(openConfigWindow())
 		}
+	}
+
+	// The arena build unlocks itself before anything is examined, but only when
+	// a vault already exists: asking for the version must not create state.
+	if arenaMode() {
+		if _, err := os.Stat(vaultLocation()); err == nil {
+			releaseArenaLock()
+		}
+	}
+
+	// A locked vault refuses everything except the two recovery paths. The
+	// phrase comes first because that is the message the trip wire promises on
+	// every attempt, whether or not the caller knows what tripped it.
+	if !isRecoveryCommand(args) {
+		if locked, reason := isLocked(); locked {
+			writeAudit(auditEntry{
+				Time:     time.Now().Format(time.RFC3339),
+				Args:     args,
+				Tier:     "locked",
+				Decision: "deny-locked",
+				Reason:   reason,
+			})
+			fmt.Fprint(os.Stderr, lockSummary(reason))
+			os.Exit(7)
+		}
+	}
+
+	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, L("ghgit "+versionString()+" - 受管的 git", "ghgit "+versionString()+" - managed git"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token config                         打开令牌配置页", "  ghgit token config                     open the token configuration page"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token init [--mode dpapi|passphrase]  从标准输入保存令牌", "  ghgit token init [--mode dpapi|passphrase]  store a token from stdin"))
@@ -96,17 +130,17 @@ func main() {
 	if locked, reason := isLocked(); locked {
 		entry.Decision = "deny-locked"
 		writeAudit(entry)
-		fmt.Fprintf(os.Stderr, "ghgit: %s\n", lockSummary(reason))
+		fmt.Fprint(os.Stderr, lockSummary(reason))
 		os.Exit(7)
 	}
 
 	// Local operations are not gated. They cannot reach the cloud, and the
 	// point of this program is the credential, not protecting the working tree.
 
-	// Anything that talks to a remote with write intent needs the credential,
-	// so it goes through the decoy gate first and the real token only reaches
-	// the clipboard after the chord.
-	if cls.Tier == TierRemoteWrite {
+	// Every push needs the credential, so every push goes through the decoy
+	// gate first. Remote configuration changes do not need a token and are not
+	// gated. The real token is handed to git's environment only after the chord.
+	if cls.NeedsToken {
 		// Check the destination before anyone is asked to approve anything:
 		// no point waking a person up to send the token to a stranger.
 		if hosts, err := remoteHosts(root, args); err == nil && len(hosts) > 0 {
@@ -118,31 +152,45 @@ func main() {
 			}
 		}
 
-		// Routine cloud writes go straight through with the token: blocking
-		// every push would make the tool unusable and teach people to bypass
-		// it. The chord is reserved for the operations that cannot be undone
-		// from GitHub's side.
-		tok := ""
-		if cls.Danger {
-			var ok bool
-			tok, ok = gateToken(approvalSummary(cls, args))
-			if !ok {
-				entry.Decision = "deny-no-approval"
+		// Do not offer bait for a vault that has no usable token: without this
+		// a fresh install would wait a minute for a chord only to report that
+		// there was nothing to release.
+		if _, err := currentToken(); err != nil {
+			if locked, reason := isLocked(); locked {
+				entry.Decision = "deny-locked"
 				writeAudit(entry)
-				fmt.Fprintln(os.Stderr, L("ghgit: 已拒绝 - 未放行（没按快捷键，或使用了诱饵令牌）", "ghgit: denied - not released (chord not pressed or decoy used)"))
-				os.Exit(6)
+				fmt.Fprint(os.Stderr, lockSummary(reason))
+				os.Exit(7)
 			}
-			entry.Approved = true
-		} else {
-			var err error
-			tok, err = currentToken()
-			if err != nil {
-				entry.Decision = "deny-no-token"
-				writeAudit(entry)
-				fmt.Fprintf(os.Stderr, "ghgit: %v\n", err)
-				os.Exit(4)
-			}
+			entry.Decision = "deny-no-token"
+			writeAudit(entry)
+			fmt.Fprintf(os.Stderr, "ghgit: %v\n", err)
+			os.Exit(4)
 		}
+
+		tok, ok := gateToken(approvalSummary(cls, args))
+		if !ok {
+			if locked, reason := isLocked(); locked {
+				entry.Decision = "deny-locked"
+				writeAudit(entry)
+				fmt.Fprint(os.Stderr, lockSummary(reason))
+				os.Exit(7)
+			}
+			entry.Decision = "deny-no-approval"
+			writeAudit(entry)
+			fmt.Fprintln(os.Stderr, L("ghgit: 已拒绝 - 未放行（没按快捷键，或闸门未能保持）", "ghgit: denied - not released (chord not pressed, or the gate could not be held)"))
+			os.Exit(6)
+		}
+		// The gate checked the lock at release time, but another process can
+		// trip it while the approval is being saved. Refuse before handing the
+		// token to git.
+		if locked, reason := isLocked(); locked {
+			entry.Decision = "deny-locked"
+			writeAudit(entry)
+			fmt.Fprint(os.Stderr, lockSummary(reason))
+			os.Exit(7)
+		}
+		entry.Approved = true
 		entry.Decision = "allow"
 		entry.Fp = fingerprint(tok)
 		writeAudit(entry)

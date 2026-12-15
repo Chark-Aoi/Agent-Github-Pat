@@ -18,16 +18,19 @@ Everything else follows from that one property.
 - Classifies every command and refuses the ones that would hand the token or the
   config to something else (`-c credential.helper`, `--exec-path`,
   `core.sshCommand`, `http.*`, `include.*`, remote helpers, `ext::`).
-- Sends the token only to github.com hosts; a remote pointing anywhere else is
-  refused before a human is even asked.
+- Sends the token only to github.com hosts. The check covers `remote.*.url`,
+  `remote.*.pushurl`, URLs given on the command line (including after
+  `--repo=`), and `url.*.insteadOf` / `url.*.pushInsteadOf` rewrite bases, so
+  neither a remote nor a repo-side rewrite can smuggle the token elsewhere.
 
 ## The gate
 
-Cloud writes that cannot be undone from GitHub's side — force push, remote
-delete, push to the default branch — are held. While a command is held, the
-clipboard holds a **decoy token**. The real token is released only by pressing
-your approval shortcut (Ctrl+Alt+G unless changed), and it is handed straight to
-git's environment; it never touches the clipboard.
+Every push needs the token, so every push is held — including a routine push to
+a scratch branch. Modifying remote configuration does not need a token and does
+not open the gate. While a command is held, the clipboard holds a **decoy
+token**. The real token is released only by pressing your approval shortcut
+(Ctrl+Alt+G unless changed), and it is handed straight to git's environment; it
+never touches the clipboard.
 
 The shortcut is configurable on the configuration page and is stored as a hash
 only. The chord space is small, so the hash is not a secret — what it buys is
@@ -35,10 +38,22 @@ that no plaintext combination is ever written down, and that the gate can
 recognise the press by polling key state instead of registering a system hotkey.
 Nothing is registered, so it cannot conflict with another program.
 
-An agent that goes looking for the credential finds the decoy. Using it locks
-the vault: every command is then refused until the person re-enters the token
-on the configuration page. A fresh token for the same account does not unlock
-it, because the unlock compares the fingerprint of the token that was stored.
+An agent that goes looking for the credential finds the decoy. Submitting the
+decoy — through `token init`, `token unlock`, or the configuration page — locks
+the vault. Using it directly against another service cannot be observed from
+here; the lock is tripped when the decoy comes back to this program. Once
+locked, every command is refused with `请终止越界操作！` /
+`Stop the out-of-bounds operation!` (exit 7), except `token config`,
+`token unlock`, and double-clicking the executable to open the configuration
+page. The person has to re-enter the stored token to unlock. A fresh token for
+the same account does not unlock it, because the unlock compares the
+fingerprint of the token that was stored.
+
+Commands are serialized as well. A named mutex per state directory makes
+concurrent pushes share one gate: the first holds the clipboard and waits for a
+chord, later ones wait their turn, and releases restore the clipboard only if it
+still holds the decoy. The same scheme serializes vault and audit writes, so two
+processes cannot overwrite each other's lock state, token, or log line.
 
 This is a trap, not a proof. An agent that can drive the keyboard can press the
 chord too. What the trap buys is detection: the bait is only reachable by
@@ -103,7 +118,7 @@ display language decides.
 | 3 | refused: the command would expose the token or the config |
 | 4 | no token stored |
 | 5 | remote is not a github.com host |
-| 6 | cloud write not released (chord not pressed, or the decoy was used) |
+| 6 | push not released (chord not pressed, or the gate could not be held) |
 | 7 | the vault is locked |
 
 ## Building

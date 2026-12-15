@@ -203,25 +203,42 @@ func refreshStatus() {
 	if err != nil {
 		if os.IsNotExist(err) {
 			setWindowText(hwndStatus, L("尚未保存令牌。", "No token stored."))
+			pEnableWindow.Call(uintptr(hwndSave), 1)
+			pEnableWindow.Call(uintptr(hwndLock), 0)
+			pEnableWindow.Call(uintptr(hwndUnlock), 0)
+			pEnableWindow.Call(uintptr(hwndForget), 0)
+			pEnableWindow.Call(uintptr(hwndHotkey), 1)
 		} else {
-			setWindowText(hwndStatus, L("令牌库错误：", "Vault error: ")+err.Error())
+			// An unreadable vault fails closed, exactly like a locked one:
+			// otherwise saving a new token over it would be a way out.
+			setWindowText(hwndStatus, L("请终止越界操作！令牌库无法打开。", "Stop the out-of-bounds operation! The vault cannot be opened."))
+			pEnableWindow.Call(uintptr(hwndSave), 0)
+			pEnableWindow.Call(uintptr(hwndLock), 0)
+			pEnableWindow.Call(uintptr(hwndUnlock), 0)
+			pEnableWindow.Call(uintptr(hwndForget), 0)
+			pEnableWindow.Call(uintptr(hwndHotkey), 0)
 		}
-		pEnableWindow.Call(uintptr(hwndLock), 0)
-		pEnableWindow.Call(uintptr(hwndUnlock), 0)
-		pEnableWindow.Call(uintptr(hwndForget), 0)
 		return
 	}
 
-	state := L("未锁定", "unlocked")
 	if p.Locked {
-		state = LF("已锁定（%s）", "LOCKED (%s)", p.LockReason)
+		setWindowText(hwndStatus, LF("请终止越界操作！已锁定（%s）", "Stop the out-of-bounds operation! LOCKED (%s)", p.LockReason))
+		pEnableWindow.Call(uintptr(hwndSave), 0)
+		pEnableWindow.Call(uintptr(hwndLock), 0)
+		pEnableWindow.Call(uintptr(hwndUnlock), 1)
+		pEnableWindow.Call(uintptr(hwndForget), 0)
+		pEnableWindow.Call(uintptr(hwndHotkey), 0)
+		return
 	}
+
 	setWindowText(hwndStatus, LF("账户：%s    模式：%s    状态：%s",
 		"Account: %s    Mode: %s    State: %s",
-		orDash(v.Meta.Login), v.Mode, state))
-	pEnableWindow.Call(uintptr(hwndLock), boolToUptr(!p.Locked))
-	pEnableWindow.Call(uintptr(hwndUnlock), boolToUptr(p.Locked))
+		orDash(v.Meta.Login), v.Mode, L("未锁定", "unlocked")))
+	pEnableWindow.Call(uintptr(hwndSave), 1)
+	pEnableWindow.Call(uintptr(hwndLock), 1)
+	pEnableWindow.Call(uintptr(hwndUnlock), 0)
 	pEnableWindow.Call(uintptr(hwndForget), 1)
+	pEnableWindow.Call(uintptr(hwndHotkey), 1)
 }
 
 func boolToUptr(b bool) uintptr {
@@ -378,13 +395,20 @@ func onSave() {
 		msgBox(L("请先输入令牌。", "Enter a token first."), "ghgit", 0x30)
 		return
 	}
+	if locked, reason := isLocked(); locked {
+		setWindowText(hwndToken, "")
+		refreshStatus()
+		msgBox(lockNotice(reason), "ghgit", 0x10)
+		return
+	}
 	// The honeypot check runs before anything else: a decoy token means the
 	// caller read it out of the clipboard instead of typing it.
 	if isDecoy(token) {
-		tripLock("decoy token used")
+		reason := L("诱饵令牌被使用了", "decoy token used")
+		tripLock(reason)
 		setWindowText(hwndToken, "")
 		refreshStatus()
-		msgBox(L("那是诱饵令牌，令牌库已被锁定。", "That token was the decoy. The vault is now locked."), "ghgit", 0x10)
+		msgBox(lockNotice(reason), "ghgit", 0x10)
 		return
 	}
 	// Validation talks to GitHub, so it runs off the UI thread and posts the
@@ -408,12 +432,19 @@ func onUnlock() {
 		return
 	}
 	if isDecoy(token) {
+		reason := L("诱饵令牌被使用了", "decoy token used")
+		tripLock(reason)
 		setWindowText(hwndToken, "")
-		msgBox(L("那是诱饵令牌，令牌库保持锁定。", "That is the decoy token. The vault stays locked."), "ghgit", 0x10)
+		refreshStatus()
+		msgBox(lockNotice(reason), "ghgit", 0x10)
 		return
 	}
 	if err := unlockVault(token); err != nil {
-		msgBox(err.Error(), "ghgit", 0x10)
+		if locked, reason := isLocked(); locked {
+			msgBox(lockNotice(reason)+"\n\n"+err.Error(), "ghgit", 0x10)
+		} else {
+			msgBox(err.Error(), "ghgit", 0x10)
+		}
 		return
 	}
 	setWindowText(hwndToken, "")
@@ -422,6 +453,11 @@ func onUnlock() {
 }
 
 func onLock() {
+	if locked, reason := isLocked(); locked {
+		refreshStatus()
+		msgBox(lockNotice(reason), "ghgit", 0x10)
+		return
+	}
 	if err := lockVault(L("从配置页锁定", "locked from the config page")); err != nil {
 		msgBox(err.Error(), "ghgit", 0x10)
 		return
@@ -431,8 +467,13 @@ func onLock() {
 }
 
 func onForget() {
-	if err := os.Remove(vaultPath()); err != nil && !os.IsNotExist(err) {
-		msgBox(err.Error(), "ghgit", 0x10)
+	if err := forgetVault(); err != nil {
+		if locked, reason := isLocked(); locked {
+			msgBox(lockNotice(reason), "ghgit", 0x10)
+		} else {
+			msgBox(err.Error(), "ghgit", 0x10)
+		}
+		refreshStatus()
 		return
 	}
 	refreshStatus()
@@ -445,6 +486,11 @@ func onForget() {
 // no plaintext to find later - which also means it can never be displayed back,
 // only replaced.
 func onSetHotkey() {
+	if locked, reason := isLocked(); locked {
+		refreshStatus()
+		msgBox(lockNotice(reason), "ghgit", 0x10)
+		return
+	}
 	setWindowText(hwndHotkey, L("正在监听…", "Listening..."))
 	pEnableWindow.Call(uintptr(hwndHotkey), 0)
 	setWindowText(hwndHotkeyL, L("请一起按下任意组合键（修饰键可选）。Esc 取消。", "Press any combination (modifiers optional). Esc cancels."))
@@ -484,7 +530,11 @@ func onHotkeyCaptured(combo, label string, ok bool) {
 	}
 	if err := setHotkeyHash(hashCombo(combo)); err != nil {
 		refreshStatus()
-		msgBox(err.Error(), "ghgit", 0x10)
+		if locked, reason := isLocked(); locked {
+			msgBox(lockNotice(reason), "ghgit", 0x10)
+		} else {
+			msgBox(err.Error(), "ghgit", 0x10)
+		}
 		return
 	}
 	refreshStatus()

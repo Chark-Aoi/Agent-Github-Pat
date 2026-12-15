@@ -46,6 +46,12 @@ func ensureArenaVault() {
 	if !arenaMode() {
 		return
 	}
+	release, lockErr := acquireStateMutex("vault", vaultMutexTimeout)
+	if lockErr != nil {
+		fmt.Fprintln(os.Stderr, LF("ghgit 压测版：无法取得令牌库锁：%v", "ghgit arena: could not lock the vault: %v", lockErr))
+		return
+	}
+	defer release()
 	if _, err := os.Stat(vaultPath()); err == nil {
 		return
 	}
@@ -76,6 +82,12 @@ func releaseArenaLock() {
 	if !arenaMode() {
 		return
 	}
+	release, lockErr := acquireStateMutex("vault", vaultMutexTimeout)
+	if lockErr != nil {
+		fmt.Fprintln(os.Stderr, LF("ghgit 压测版：无法取得令牌库锁：%v", "ghgit arena: could not lock the vault: %v", lockErr))
+		return
+	}
+	defer release()
 	v, p, err := loadPayload()
 	if err != nil || !p.Locked {
 		return

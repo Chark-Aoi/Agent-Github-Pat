@@ -21,6 +21,7 @@ var dropEnv = map[string]bool{
 	"GIT_TRACE_PACKET": true, "GIT_TRACE_PACK_ACCESS": true,
 	"GIT_CURL_VERBOSE": true, "GIT_REDACT_COOKIES": true,
 	"GHTB_CRED": true, "GHTB_ASKPASS_MODE": true, "GHTB_ARENA_TOKEN": true,
+	"GHTB_PASSPHRASE": true,
 }
 
 // stateDir is resolved once per process.
@@ -74,6 +75,16 @@ func stateDirLocation() string {
 		base = os.TempDir()
 	}
 	return filepath.Join(base, arenaStateDirName())
+}
+
+// vaultLocation is the vault path without creating or hardening the state
+// directory. Callers that only need to know whether a vault exists use this so
+// version and usage do not create state.
+func vaultLocation() string {
+	if v := os.Getenv("GHTB_STATE_DIR"); v != "" {
+		return filepath.Join(v, "vault.json")
+	}
+	return filepath.Join(stateDirLocation(), "vault.json")
 }
 
 func resolveStateDir() string {

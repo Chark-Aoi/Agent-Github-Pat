@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type auditEntry struct {
@@ -32,6 +33,11 @@ func writeAudit(e auditEntry) {
 	if err != nil {
 		return
 	}
+	release, err := acquireStateMutex("audit", 5*time.Second)
+	if err != nil {
+		return
+	}
+	defer release()
 	path := filepath.Join(stateDir(), "audit.jsonl")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {

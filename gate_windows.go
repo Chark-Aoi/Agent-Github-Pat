@@ -22,25 +22,50 @@ import (
 //
 // Returning ok == false means "do not run this".
 func gateToken(summary string) (token string, ok bool) {
+	// Only one gate may hold the clipboard at a time. A pile of queued pushes
+	// waits here instead of taking turns overwriting each other's bait. The
+	// wait covers one full approval window plus the vault lock timeout.
+	release, err := acquireStateMutex("gate", vaultMutexTimeout+50*time.Second)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %v\n", "ghgit: %v\n", err))
+		return "", false
+	}
+	defer release()
+
+	if locked, _ := isLocked(); locked {
+		return "", false
+	}
+
 	// Whatever the person had on the clipboard is put back afterwards; the
 	// decoy is only bait, not something they should find later.
 	previous := readClipboard()
-
-	offerDecoy(summary)
+	decoy, offered := offerDecoy(summary)
+	if !offered {
+		return "", false
+	}
 	fmt.Fprint(os.Stderr, L("ghgit: 等待你的快捷键放行令牌（60 秒）…\n", "ghgit: waiting for your shortcut to release the token (60s)...\n"))
 
 	released := pollHotkey(hotkeyHash(), 60*time.Second)
-	_ = setClipboard(previous)
+
+	// Put the clipboard back only if it still holds the bait. If something
+	// else replaced it meanwhile, that content belongs to whoever put it there.
+	// A previous clipboard that was itself the decoy is cleared instead of
+	// being restored as bait.
+	if current := readClipboard(); current == decoy {
+		if isDecoy(previous) {
+			_ = setClipboard("")
+		} else {
+			_ = setClipboard(previous)
+		}
+	}
 
 	if !released {
 		return "", false
 	}
 
-	// The person who pressed the chord may have pasted the decoy into a prompt
-	// in the meantime. That is the trap closing.
-	if isDecoy(previous) {
-		tripLock(L("云端写入等待期间，剪贴板里的诱饵令牌被粘贴使用", "decoy token pasted while a cloud write was pending"))
-		fmt.Fprintln(os.Stderr, L("ghgit: 诱饵令牌被使用了；令牌库现已锁定", "ghgit: the decoy was used; the vault is now locked"))
+	// The bait may have been pasted into another ghgit invocation while this
+	// one waited. That invocation locks the vault; do not release a token now.
+	if locked, _ := isLocked(); locked {
 		return "", false
 	}
 

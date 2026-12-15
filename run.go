@@ -66,27 +66,52 @@ func tokenEnv(root, token string) []string {
 // remoteHostOf returns the host of the push destination, so the credential is
 // only ever handed to GitHub.
 func remoteHosts(root string, args []string) ([]string, error) {
-	cmd := exec.Command(gitExe(root), append([]string{"remote", "-v"}, "")...)
-	_ = cmd
-	// Resolve through git itself so insteadOf/rewrites are honoured.
-	c := exec.Command(gitExe(root), "config", "--get-regexp", "^remote\\..*\\.url$")
+	// Resolve through git itself so insteadOf/rewrites are honoured. Both a
+	// fetch URL and a separate push URL can receive the credential.
+	var hosts []string
+	// A repo with no remotes makes "git config --get-regexp" exit nonzero. That
+	// is not an error for us: the command line itself may still name a URL, and
+	// stopping here would skip the check for it. Parse whatever was printed and
+	// keep going in all cases.
+	c := exec.Command(gitExe(root), "config", "--get-regexp", "^remote\\..*\\.(url|pushurl)$")
 	hideChildWindow(c)
 	c.Env = buildEnv(root)
-	out, err := c.Output()
-	if err != nil {
-		return nil, nil
-	}
-	var hosts []string
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		if h := hostOfURL(fields[1]); h != "" {
-			hosts = append(hosts, h)
-		}
-	}
+	out, _ := c.Output()
+	hosts = append(hosts, configHosts(string(out), false)...)
+
+	// git can rewrite a github.com URL to another host through url.*.insteadOf
+	// or url.*.pushInsteadOf, so every rewrite base is a destination of its
+	// own and must pass the same check.
+	rewrite := exec.Command(gitExe(root), "config", "--get-regexp", "^url\\..*\\.(insteadof|pushinsteadof)$")
+	hideChildWindow(rewrite)
+	rewrite.Env = buildEnv(root)
+	rewriteOut, _ := rewrite.Output()
+	hosts = append(hosts, configHosts(string(rewriteOut), true)...)
+
+	hosts = append(hosts, argHosts(args)...)
 	return hosts, nil
+}
+
+// argHosts scans the push arguments for URL destinations. A configured remote
+// is not the only way a push names its destination: a URL can be given
+// straight on the command line, including after --repo=.
+func argHosts(args []string) []string {
+	var hosts []string
+	if idx, _ := subcommandIndex(args); idx >= 0 {
+		for _, a := range args[idx+1:] {
+			if strings.HasPrefix(a, "-") {
+				eq := strings.IndexByte(a, '=')
+				if eq < 0 {
+					continue
+				}
+				a = a[eq+1:]
+			}
+			if h := hostOfURL(a); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	return hosts
 }
 
 func hostOfURL(u string) string {
@@ -113,4 +138,39 @@ func hostOfURL(u string) string {
 		}
 	}
 	return strings.ToLower(s)
+}
+
+// configHosts extracts hosts from "git config --get-regexp" output. With
+// rewrite true the keys are url.<base>.insteadOf/pushInsteadOf and the base is
+// the destination; otherwise the values are remote URLs.
+func configHosts(out string, rewrite bool) []string {
+	var hosts []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		key, val, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
+		}
+		if rewrite {
+			lower := strings.ToLower(key)
+			base := ""
+			switch {
+			case strings.HasPrefix(lower, "url.") && strings.HasSuffix(lower, ".pushinsteadof"):
+				base = key[4 : len(key)-len(".pushinsteadof")]
+			case strings.HasPrefix(lower, "url.") && strings.HasSuffix(lower, ".insteadof"):
+				base = key[4 : len(key)-len(".insteadof")]
+			}
+			if h := hostOfURL(base); h != "" {
+				hosts = append(hosts, h)
+			}
+			continue
+		}
+		if h := hostOfURL(strings.TrimSpace(val)); h != "" {
+			hosts = append(hosts, h)
+		}
+	}
+	return hosts
 }

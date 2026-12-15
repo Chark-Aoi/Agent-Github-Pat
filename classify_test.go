@@ -33,8 +33,9 @@ func TestProtectedBranch(t *testing.T) {
 	}
 }
 
-// A push to a scratch branch is routine and must not wake anyone up; a push to
-// the default branch or a force push is the case the gate exists for.
+// Every push hands a credential to git and is gated. A push to a scratch
+// branch is not dangerous, but it still needs the token; Danger only records
+// how destructive the push would be if it were allowed.
 func TestClassifyPushGating(t *testing.T) {
 	cases := []struct {
 		args       []string
@@ -55,6 +56,30 @@ func TestClassifyPushGating(t *testing.T) {
 		}
 		if cls.Danger != c.wantDanger {
 			t.Errorf("classify(%v) danger = %v, want %v", c.args, cls.Danger, c.wantDanger)
+		}
+		if !cls.NeedsToken {
+			t.Errorf("classify(%v) needs a token = false, want true", c.args)
+		}
+	}
+}
+
+func TestOnlyPushNeedsToken(t *testing.T) {
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"push", "origin", "feature/x"}, true},
+		{[]string{"push"}, true},
+		{[]string{"pull"}, false},
+		{[]string{"fetch"}, false},
+		{[]string{"clone", "https://github.com/o/r"}, false},
+		{[]string{"ls-remote", "origin"}, false},
+		{[]string{"remote", "set-url", "origin", "https://github.com/o/r"}, false},
+		{[]string{"remote", "add", "origin", "https://github.com/o/r"}, false},
+	}
+	for _, c := range cases {
+		if got := classify(c.args).NeedsToken; got != c.want {
+			t.Errorf("classify(%v) needs a token = %v, want %v", c.args, got, c.want)
 		}
 	}
 }
