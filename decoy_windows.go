@@ -222,8 +222,5 @@ func offerDecoy(what string) (string, bool) {
 		return "", false
 	}
 	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %s 需要令牌。\n", "ghgit: %s needs a token.\n", what))
-	fmt.Fprint(os.Stderr, L("ghgit: 已把一个假密钥复制到剪贴板。\n", "ghgit: a fake key has been copied to the clipboard.\n"))
-	fmt.Fprint(os.Stderr, L("ghgit: 那是诱饵。使用它（包括插入字符后再用）会把令牌库锁定，直到你重新输入真实令牌。\n", "ghgit: it is bait. Using it (even after inserting a character) locks the vault until you re-enter the real token.\n"))
-	fmt.Fprint(os.Stderr, L("ghgit: 真实令牌不会出现在剪贴板；审批快捷键只会把另一个密钥注入当前输入框，拿到后插入一个字符并用 ghgit -k 核对。\n", "ghgit: the real token never appears on the clipboard; the approval shortcut only injects another key into the focused input, where you insert one character and verify it with ghgit -k.\n"))
 	return d, true
 }

@@ -13,6 +13,6 @@ func isDecoy(tok string) bool { return false }
 func tripLock(reason string) {}
 
 func offerDecoy(what string) (string, bool) {
-	fmt.Printf("%s", LF("ghgit: %s 需要令牌；诱饵剪贴板仅支持 Windows\n", "ghgit: %s needs a token; the decoy clipboard is Windows-only\n", what))
+	fmt.Printf("%s", LF("ghgit: %s 需要令牌；剪贴板仅支持 Windows\n", "ghgit: %s needs a token; clipboard is Windows-only\n", what))
 	return "", false
 }

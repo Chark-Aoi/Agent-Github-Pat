@@ -16,11 +16,14 @@ import (
 )
 
 const (
-	approvalKeyPrefix       = "github_pat_"
-	approvalKeyLength       = 93
-	approvalHotkeyWait      = 60 * time.Second
-	approvalReleaseWait     = 60 * time.Second
-	approvalReleaseGrace    = 15 * time.Second
+	approvalKeyPrefix = "github_pat_"
+	approvalKeyLength = 93
+	// The person only sees the prompt after the agent gets a turn, and gives
+	// the altered key back on another turn, so both waits have to survive a
+	// slow turn. The old minute-long window expired before the prompt arrived.
+	approvalHotkeyWait      = 180 * time.Second
+	approvalReleaseWait     = 180 * time.Second
+	approvalReleaseGrace    = 30 * time.Second
 	approvalTaskTTL         = approvalHotkeyWait + approvalReleaseWait + approvalReleaseGrace
 	approvalDecisionWindow  = 3 * time.Second
 	approvalMaxTaskName     = 48

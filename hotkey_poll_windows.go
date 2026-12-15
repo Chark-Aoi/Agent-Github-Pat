@@ -150,12 +150,8 @@ func sameChord(a, b chordState) bool {
 		a.win == b.win && sameKeys(a.keys, b.keys)
 }
 
-// pollHotkey watches the keyboard until the hashed shortcut is held.
-//
-// This reads key state only while the gate is open - a few seconds, never in the
-// background - so the program is not a keylogger and does not have to be
-// trusted like one. Nothing is registered with Windows, which means no other
-// application can be in conflict with the shortcut.
+// pollHotkey is the fallback sampler used only if the gate cannot install its
+// low-level hook. It reads key state only while the gate is open.
 //
 // A multi-key chord cannot be matched key by key: the shortcut is only complete
 // once every key is down, so the whole held set is hashed and compared each
@@ -186,12 +182,9 @@ func pollHotkey(target string, timeout time.Duration) bool {
 
 // --- shortcut capture -------------------------------------------------------
 //
-// Capture runs on the window timer, sampling the keyboard the same way the gate
-// does. A synchronous loop inside the button handler would freeze repainting and
-// give no feedback while the keys go down; a low level keyboard hook could be
-// installed, but in practice it was flaky and it duplicates a sampler that
-// already exists. The timer lets the message loop keep running, so the page can
-// show each key as it appears.
+// Capture runs on the window timer, sampling the keyboard. The gate uses a
+// low-level hook while it waits; the configuration page keeps the timer because
+// it has to keep repainting and show each key as it appears.
 
 const (
 	hotkeyTimerID = 2

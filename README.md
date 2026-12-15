@@ -42,7 +42,8 @@ key into the focused input, labelled with the task name. Each pending task gets
 its own key. The shortcut uses Unicode SendInput and does not activate or switch
 the input method. If no editable input is focused, the round is cancelled and
 its bait is retired. Chromium/Electron windows do not expose their web control
-as a classic edit control; click the intended input first.
+as a classic edit control; click the intended input first. The gate allows
+three minutes for the shortcut and another three minutes for `ghgit -k`.
 
 The injected key is never accepted as-is. To approve, insert any one character
 anywhere in it and run `ghgit -k <altered key>`. A raw, expired, reused, or fake
@@ -56,8 +57,9 @@ Once locked, only `token config`, `token unlock`, and the configuration page
 work. Unlock requires the stored token again, or a classic PAT for the same
 account with the same scope set when the vault stores a classic PAT.
 Fine-grained PATs and vaults without the recorded account hash accept only the
-stored token. The shortcut is configurable and stored as a hash; it is polled,
-so nothing is registered globally.
+stored token. The shortcut is configurable and stored as a hash. While the gate
+waits it installs a temporary low-level keyboard hook and removes it when the
+gate closes; the configuration page captures a new shortcut with a timer sampler.
 
 ## Honeypots and obfuscation
 

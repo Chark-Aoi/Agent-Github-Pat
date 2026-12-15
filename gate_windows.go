@@ -36,7 +36,7 @@ func gateToken(summary, taskName string) (token string, ok bool) {
 
 	printGatePrompt(task)
 
-	if !pollHotkey(hotkeyHash(), approvalHotkeyWait) {
+	if !waitForApprovalHotkey(hotkeyHash(), approvalHotkeyWait) {
 		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 等待快捷键超时，已注销。\n", "ghgit: task %s timed out waiting for the shortcut and is cancelled.\n", task.Name))
 		return "", false
 	}
@@ -46,7 +46,7 @@ func gateToken(summary, taskName string) (token string, ok bool) {
 	injected, noInput := injectApprovalKey(task, key)
 	if !injected {
 		if noInput {
-			fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 快捷键按下时没有选中输入框，任务 %s 和本次真假密钥已注销。\n", "ghgit: no text input was focused when the shortcut was pressed; task %s and this round's fake and approval keys are cancelled.\n", task.Name))
+			fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 快捷键按下时没有选中输入框，任务 %s 已注销。\n", "ghgit: no text input was focused when the shortcut was pressed; task %s is cancelled.\n", task.Name))
 			retireDecoy(decoy)
 			if current := readClipboard(); current == decoy {
 				_ = setClipboard("")
@@ -86,7 +86,7 @@ func gateToken(summary, taskName string) (token string, ok bool) {
 
 func printGatePrompt(task *pendingTask) {
 	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 已登记。\n", "ghgit: task %s registered.\n", task.Name))
-	fmt.Fprintln(os.Stderr, L("ghgit: 请先点击一个文本输入框，再按审批快捷键；快捷键按下时若没有输入框，本次真假密钥和任务会立即注销。", "ghgit: click into a text input first, then press the approval shortcut; if no input is focused at that moment, this round's fake and approval keys and the task are cancelled immediately."))
+	fmt.Fprintln(os.Stderr, L("ghgit: 请先点击一个文本输入框，再按审批快捷键；快捷键按下时若没有输入框，任务会立即注销。", "ghgit: click into a text input first, then press the approval shortcut; if no input is focused at that moment, the task is cancelled immediately."))
 	fmt.Fprintln(os.Stderr, L("ghgit: 快捷键只把审批密钥注入当前输入框，且只注入一次；拿到后把密钥任意插入一个字符，再运行 ghgit -k <结果> 放行。", "ghgit: the shortcut only injects the approval key into the focused input, once; after reading it, insert one character anywhere and run ghgit -k <result> to release."))
 }
 
