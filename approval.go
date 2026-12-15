@@ -568,7 +568,7 @@ func decoyLike(candidate, decoy string) bool {
 
 func runKeyCheck(args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr, L("用法：ghgit -k <错版密钥>", "usage: ghgit -k <altered key>"))
+		fmt.Fprintln(os.Stderr, L("用法：ghgit -k <密钥>", "usage: ghgit -k <key>"))
 		return 2
 	}
 	submitted := args[0]

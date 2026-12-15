@@ -8,7 +8,7 @@ import (
 )
 
 // wrapperVersion is the release version embedded in ghgit.
-const wrapperVersion = "0.3.1"
+const wrapperVersion = "0.3.2"
 
 // approvalSummary is the text shown in the dialog. It names the operation in
 // plain words, because the person clicking may not read git argv fluently.
@@ -102,7 +102,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, L("  ghgit token forget                         删除已存的令牌", "  ghgit token forget                     delete the stored token"))
 		fmt.Fprintln(os.Stderr, L("  ghgit task new                             生成一个任务名称", "  ghgit task new                         generate a task name"))
 		fmt.Fprintln(os.Stderr, L("  ghgit --task <任务名> <git 命令> [参数...]   为需要审批的命令指定任务名", "  ghgit --task <name> <git command> [args...]  name the task for a command that needs approval"))
-		fmt.Fprintln(os.Stderr, L("  ghgit -k <错版密钥>                         插入一个字符后的审批密钥，核对并放行对应任务", "  ghgit -k <altered key>                 verify an inserted-character approval key and release its task"))
+		fmt.Fprintln(os.Stderr, L("  ghgit -k <密钥>                            核对审批密钥并放行对应任务", "  ghgit -k <key>                         verify an approval key and release its task"))
 		fmt.Fprintln(os.Stderr, L("  ghgit <git 命令> [参数...]                 用随附的 git 执行命令", "  ghgit <git command> [args...]          run git with the bundled tree"))
 		os.Exit(2)
 	}
