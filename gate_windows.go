@@ -17,8 +17,8 @@ import (
 // itself, and the real token never leaves this process - it goes straight into
 // git's environment, never onto the clipboard and never onto disk.
 
-// gateToken holds a cloud write until a person approves it, then hands back the
-// real token for this one command.
+// gateToken holds a cloud operation until a person approves it, then hands back
+// the real token for this one command.
 //
 // Returning ok == false means "do not run this".
 func gateToken(summary string) (token string, ok bool) {

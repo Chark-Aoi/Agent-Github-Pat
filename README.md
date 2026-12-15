@@ -26,8 +26,9 @@ Everything else follows from that one property.
 ## The gate
 
 Every push needs the token, so every push is held — including a routine push to
-a scratch branch. Modifying remote configuration does not need a token and does
-not open the gate. While a command is held, the clipboard holds a **decoy
+a scratch branch. `ghgit token whoami` goes through the same gate, because it
+sends the stored token to api.github.com. Modifying remote configuration does
+not need a token and does not open the gate. While a command is held, the clipboard holds a **decoy
 token**. The real token is released only by pressing your approval shortcut
 (Ctrl+Alt+G unless changed), and it is handed straight to git's environment; it
 never touches the clipboard.
@@ -118,7 +119,7 @@ display language decides.
 | 3 | refused: the command would expose the token or the config |
 | 4 | no token stored |
 | 5 | remote is not a github.com host |
-| 6 | push not released (chord not pressed, or the gate could not be held) |
+| 6 | cloud use not released (chord not pressed, or the gate could not be held) |
 | 7 | the vault is locked |
 
 ## Building

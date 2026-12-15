@@ -248,11 +248,43 @@ func cliStatus() int {
 }
 
 func cliWhoami() int {
-	tok, err := currentToken()
-	if err != nil {
+	entry := auditEntry{
+		Time:   time.Now().Format(time.RFC3339),
+		Args:   []string{"token", "whoami"},
+		Tier:   TierRemoteRead.String(),
+		Reason: L("查看令牌账户", "check the token account"),
+	}
+	// whoami sends the stored token to api.github.com, so it is a cloud
+	// operation and goes through the same gate as a push. Check for a usable
+	// vault first: a fresh install should not offer bait for nothing.
+	if _, err := currentToken(); err != nil {
+		if locked, reason := isLocked(); locked {
+			entry.Decision = "deny-locked"
+			writeAudit(entry)
+			fmt.Fprint(os.Stderr, lockSummary(reason))
+			return 7
+		}
 		fmt.Fprintf(os.Stderr, "ghgit whoami: %v\n", err)
 		return 1
 	}
+	tok, ok := gateToken(entry.Reason)
+	if !ok {
+		if locked, reason := isLocked(); locked {
+			entry.Decision = "deny-locked"
+			writeAudit(entry)
+			fmt.Fprint(os.Stderr, lockSummary(reason))
+			return 7
+		}
+		entry.Decision = "deny-no-approval"
+		writeAudit(entry)
+		fmt.Fprintln(os.Stderr, L("ghgit whoami: 已拒绝 - 未放行（没按快捷键，或闸门未能保持）", "ghgit whoami: denied - not released (chord not pressed, or the gate could not be held)"))
+		return 6
+	}
+	entry.Approved = true
+	entry.Decision = "allow"
+	entry.Fp = fingerprint(tok)
+	writeAudit(entry)
+
 	info, err := inspectToken(tok)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ghgit whoami: %v\n", err)
