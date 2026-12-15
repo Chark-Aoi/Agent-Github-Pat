@@ -168,7 +168,7 @@ func setHotkeyHash(h string) error {
 
 // hotkeyHash returns the stored shortcut hash, or the default.
 func hotkeyHash() string {
-	_, p, err := loadPayload()
+	_, p, err := loadPayloadMetadata()
 	if err != nil || p.HotkeyHash == "" {
 		return defaultHotkeyHash()
 	}

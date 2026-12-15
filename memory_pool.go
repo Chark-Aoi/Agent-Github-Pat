@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/awnumar/memguard"
 )
 
 // memoryTokenDecoyCount is the number of token-shaped fakes kept beside the
@@ -27,9 +29,12 @@ const memoryRotationInterval = 20 * time.Millisecond
 
 // memoryCredential is the one type used for the real token and for every fake
 // token in the pool. Each entry carries the same kind of metadata and is
-// removed through the same wipe function.
+// removed through the same wipe function. Only the real token is kept in a
+// memguard enclave when it is not being used; the fakes stay plaintext so that
+// prompt guidance and high-frequency rotation remain visible in memory.
 type memoryCredential struct {
 	token       []byte
+	enclave     *memguard.Enclave
 	shape       string
 	tokenType   string
 	login       string
@@ -39,7 +44,18 @@ type memoryCredential struct {
 	rotating    bool
 }
 
-func (c *memoryCredential) value() string { return string(c.token) }
+func (c *memoryCredential) value() string {
+	if c.enclave == nil {
+		return string(c.token)
+	}
+	buffer, err := c.enclave.Open()
+	if err != nil || buffer == nil {
+		return ""
+	}
+	defer buffer.Destroy()
+	// Copy out before Destroy: LockedBuffer.String aliases the locked pages.
+	return string(buffer.Bytes())
+}
 
 func wipeMemoryCredential(c *memoryCredential) {
 	clear(c.token)
@@ -135,6 +151,24 @@ func newMemoryCredential(token, tokenType, login, scopes, accountHash string) me
 		accountHash: accountHash,
 		fp:          fingerprint(token),
 	}
+}
+
+// newSealedMemoryCredential stores the real token in a memguard enclave. The
+// active pool entry carries no plaintext copy; value() opens the enclave only
+// for the duration of a lookup and destroys the locked buffer right after.
+func newSealedMemoryCredential(token, tokenType, login, scopes, accountHash string) memoryCredential {
+	credential := memoryCredential{
+		shape:       memoryTokenShape(token),
+		tokenType:   tokenType,
+		login:       login,
+		scopes:      scopes,
+		accountHash: accountHash,
+		fp:          fingerprint(token),
+	}
+	if token != "" {
+		credential.enclave = memguard.NewEnclave([]byte(token))
+	}
+	return credential
 }
 
 func newFineGrainedLike(real string) (string, error) {
@@ -333,7 +367,7 @@ func buildMemoryCredentials(real, tokenType, login, scopes, accountHash string, 
 	if locked {
 		return fakes, -1
 	}
-	realCredential := newMemoryCredential(real, tokenType, login, scopes, accountHash)
+	realCredential := newSealedMemoryCredential(real, tokenType, login, scopes, accountHash)
 	active := randomMemoryIndex(len(fakes) + 1)
 	credentials := make([]memoryCredential, 0, len(fakes)+1)
 	nextFake := 0
@@ -414,8 +448,9 @@ func clearMemoryTokenPool() {
 }
 
 // installMemoryTokenPool pre-generates the fake tokens when the real token is
-// loaded, keeps them for the rest of the process (or until the token changes),
-// and drops the real entry from the pool while the vault is locked.
+// loaded, seals the real entry in memguard, keeps the pool for the rest of the
+// process (or until the token changes), and drops the real entry while the
+// vault is locked.
 func installMemoryTokenPool(v *vaultFile, p *vaultPayload) {
 	if p == nil || p.Token == "" {
 		return
@@ -458,5 +493,9 @@ func realMemoryToken() (string, bool) {
 	if !pool.installed || pool.locked || pool.active < 0 || pool.active >= len(pool.credentials) {
 		return "", false
 	}
-	return pool.credentials[pool.active].value(), true
+	token := pool.credentials[pool.active].value()
+	if token == "" {
+		return "", false
+	}
+	return token, true
 }

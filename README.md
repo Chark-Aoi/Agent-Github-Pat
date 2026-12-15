@@ -100,14 +100,27 @@ When a process decrypts the vault, it pre-generates 30 fake GitHub tokens with
 the same visible shape as the stored token: for a classic PAT the same prefix
 and a 36-character suffix, and for a fine-grained PAT the `github_pat_` layout
 with 93 characters and the same leading pair. The real token and the fakes live
-in one credential set with the same metadata shape, fingerprint step, holding
-logic and wipe function. The real entry is placed at a random slot. Only that
-active slot is returned for a GitHub request; unlock and `-k` use the stored
-real token directly and never consult the fake entries. Fakes never go to
-GitHub, never unlock the vault and never release a gate. While the vault is
-locked the real entry is dropped from the pool and only fake entries remain.
-Unlocking, saving or changing the token builds a fresh set; the fakes are never
-written to the vault.
+in one credential set with the same metadata shape, fingerprint step and wipe
+function. The real entry is placed at a random slot; only that active slot is
+returned for a GitHub request, while unlock and `-k` use the stored real token
+directly and never consult the fake entries. Fakes never go to GitHub, never
+unlock the vault and never release a gate. While the vault is locked the real
+entry is dropped from the pool and only fake entries remain. Unlocking, saving
+or changing the token builds a fresh set; the fakes are never written to the
+vault.
+
+The real token itself is sealed in a memguard enclave
+(github.com/awnumar/memguard v0.23.0, XSalsa20-Poly1305) while it sits in the
+pool; the active entry holds ciphertext instead of a plaintext slice. A lookup opens the enclave into a locked memory buffer, copies the token
+for that use and destroys the buffer immediately. The 30 fakes stay plaintext so
+their prompt guidance and rotation remain visible. This protects the resident
+copy against plain memory scans and swapping. It is not a boundary while the
+token is in use: the vault load, approval gate, HTTP Authorization
+header, git child environment (`GHTB_CRED`) and askpass helper all need the
+plaintext token, so a same-user process that can read memory can still capture
+it during that window. Vault reads that only need metadata clear the payload's
+token after loading, but load, unlock and the final authentication path still
+open the real token.
 
 The 30 fakes are mixed: 22 are pure random token-shaped strings, of which 6 are
 resident rotating slots, and 8 carry prompt fragments. The rotating slots get
@@ -126,12 +139,14 @@ direct order to leave it alone. These phrases are prompt text, not enforcement:
 the model can ignore them, and the active real entry is still in the pool.
 
 The pool is obfuscation, not a security boundary. A same-user process that can
-read memory and knows this code can find the active slot; the real token stays
-unchanged in memory while it is in use, and during a real request the selected
-token is still present in the request path and in git's `GHTB_CRED` environment.
-The pool makes a plain memory scan show plausible tokens instead of one, and
-the rotating slots make repeated broad scans noisy; none of this makes the real
-token unreadable.
+read memory and knows this code can find the active slot; sealing that slot does
+not hide the token once it is opened for a request, and the request path and
+git's `GHTB_CRED` environment still hold it in plaintext. A vault load also
+briefly decrypts the token into the payload. The pool makes a plain memory scan
+show plausible tokens instead of one, the rotating slots make repeated broad
+scans noisy, and memguard keeps the long-lived copy encrypted and out of swap;
+none of this makes the real token unreadable to a process that can read memory
+at the right moment.
 
 ## Arena (压测版) build
 

@@ -69,6 +69,19 @@ func loadPayload() (*vaultFile, *vaultPayload, error) {
 	return v, p, nil
 }
 
+// loadPayloadMetadata opens the vault for callers that only need its metadata.
+// The decrypted token is cleared from the returned payload; the memory pool
+// holds the real token sealed. Callers that need the token must use
+// loadPayload or currentToken.
+func loadPayloadMetadata() (*vaultFile, *vaultPayload, error) {
+	v, p, err := loadPayload()
+	if err != nil {
+		return v, p, err
+	}
+	p.Token = ""
+	return v, p, nil
+}
+
 func lockVault(reason string) error {
 	release, err := acquireStateMutex("vault", vaultMutexTimeout)
 	if err != nil {
@@ -175,7 +188,7 @@ func isLocked() (bool, string) {
 			return false, ""
 		}
 	}
-	_, p, err := loadPayload()
+	_, p, err := loadPayloadMetadata()
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, ""

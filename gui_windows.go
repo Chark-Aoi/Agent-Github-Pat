@@ -199,7 +199,7 @@ func refreshStatus() {
 	// before the early return - otherwise a fresh install shows a blank row.
 	setWindowText(hwndHotkeyL, LF("审批快捷键：哈希 %s", "Approval shortcut: hash %s", shortHash(hotkeyHash())))
 
-	v, p, err := loadPayload()
+	v, p, err := loadPayloadMetadata()
 	if err != nil {
 		if os.IsNotExist(err) {
 			setWindowText(hwndStatus, L("尚未保存令牌。", "No token stored."))
