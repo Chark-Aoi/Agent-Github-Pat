@@ -31,8 +31,12 @@ const (
 	hotkeyHookWMSysKeyUp   = 0x0105
 	hotkeyHookPMRemove     = 0x0001
 	hotkeyHookQSAllInput   = 0x04FF
-	hotkeyHookWaitTimeout  = 0x00000102
 	hotkeyHookWaitFailed   = 0xFFFFFFFF
+	// MsgWaitForMultipleObjects only wakes for messages in this thread's queue.
+	// Input for another process still has to reach the low-level hook callback,
+	// which only runs while this thread pumps messages. Keep the waits short and
+	// pump between them.
+	hotkeyHookWaitSliceMS = 20
 )
 
 var (
@@ -134,15 +138,20 @@ func waitForApprovalHook(target string, timeout time.Duration) (matched, hookIns
 		if ms == 0 {
 			ms = 1
 		}
+		if ms > hotkeyHookWaitSliceMS {
+			ms = hotkeyHookWaitSliceMS
+		}
 		r, _, _ := pHotkeyHookMsgWaitForMultiples.Call(1, uintptr(unsafe.Pointer(&event)), 0, uintptr(ms), hotkeyHookQSAllInput)
 		if r == 0 {
 			return true, true
 		}
-		if r == hotkeyHookWaitTimeout || r == hotkeyHookWaitFailed {
+		if r == hotkeyHookWaitFailed {
 			return false, true
 		}
-		// WAIT_OBJECT_0+1 means keyboard or mouse input is queued. Loop and pump
-		// it; the hook callback runs while the message queue is serviced.
+		// WAIT_TIMEOUT just means this short slice ended. Pump again so a
+		// low-level hook callback can run even when the key went to another
+		// process and nothing was queued in this thread's own message queue.
+		// WAIT_OBJECT_0+1 means input is queued; the next pump services it.
 	}
 }
 

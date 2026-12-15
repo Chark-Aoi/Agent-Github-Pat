@@ -19,11 +19,11 @@ const (
 	approvalKeyPrefix = "github_pat_"
 	approvalKeyLength = 93
 	// The person only sees the prompt after the agent gets a turn, and gives
-	// the altered key back on another turn, so both waits have to survive a
-	// slow turn. The old minute-long window expired before the prompt arrived.
-	approvalHotkeyWait      = 180 * time.Second
-	approvalReleaseWait     = 180 * time.Second
-	approvalReleaseGrace    = 30 * time.Second
+	// the altered key back on another turn. Both waits need to survive that
+	// latency; the short windows expired before the prompt reached the person.
+	approvalHotkeyWait      = 15 * time.Minute
+	approvalReleaseWait     = 15 * time.Minute
+	approvalReleaseGrace    = 3 * time.Minute
 	approvalTaskTTL         = approvalHotkeyWait + approvalReleaseWait + approvalReleaseGrace
 	approvalDecisionWindow  = 3 * time.Second
 	approvalMaxTaskName     = 48

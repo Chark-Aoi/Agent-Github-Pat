@@ -43,7 +43,7 @@ its own key. The shortcut uses Unicode SendInput and does not activate or switch
 the input method. If no editable input is focused, the round is cancelled and
 its bait is retired. Chromium/Electron windows do not expose their web control
 as a classic edit control; click the intended input first. The gate allows
-three minutes for the shortcut and another three minutes for `ghgit -k`.
+fifteen minutes for the shortcut and another fifteen minutes for `ghgit -k`.
 
 The injected key is never accepted as-is. To approve, insert any one character
 anywhere in it and run `ghgit -k <altered key>`. A raw, expired, reused, or fake
@@ -60,6 +60,14 @@ Fine-grained PATs and vaults without the recorded account hash accept only the
 stored token. The shortcut is configurable and stored as a hash. While the gate
 waits it installs a temporary low-level keyboard hook and removes it when the
 gate closes; the configuration page captures a new shortcut with a timer sampler.
+
+If the shortcut produces no reaction, check integrity levels. Windows blocks
+input injection from a lower-integrity process to a higher-integrity window,
+and the shortcut can also be missed across that boundary. An executable started
+from a folder carrying a lower mandatory integrity label, or from a
+lower-privileged account, can be unable to reach a High-integrity window. Run
+ghgit from an ordinary unlabeled folder or at the same integrity level as the
+window you will focus.
 
 ## Honeypots and obfuscation
 
