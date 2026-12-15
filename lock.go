@@ -52,7 +52,9 @@ func defaultVaultMode() string {
 	return "passphrase"
 }
 
-// loadPayload opens the vault and returns its contents.
+// loadPayload opens the vault including the token block and returns its
+// contents. It also installs the memguard-backed memory pool. Use it only
+// after approval, during an explicit unlock check, or for a token operation.
 func loadPayload() (*vaultFile, *vaultPayload, error) {
 	v, err := readVault()
 	if err != nil {
@@ -69,17 +71,55 @@ func loadPayload() (*vaultFile, *vaultPayload, error) {
 	return v, p, nil
 }
 
+// loadPayloadState opens only the state block of a version 3 vault. It never
+// decrypts the token and never installs the memory pool. For legacy vaults the
+// token is returned because migrating them re-encrypts the whole payload; use
+// loadPayloadMetadata when only metadata is needed.
+func loadPayloadState() (*vaultFile, *vaultPayload, error) {
+	v, err := readVault()
+	if err != nil {
+		return nil, nil, err
+	}
+	if v.Mode == "dpapi" && !arenaMode() {
+		return v, nil, errDPAPIDisabled
+	}
+	if v.Version == vaultVersion {
+		p, err := openPayloadState(v, passphrase())
+		if err != nil {
+			return nil, nil, err
+		}
+		return v, p, nil
+	}
+	p, err := openPayload(v, passphrase())
+	if err != nil {
+		return nil, nil, err
+	}
+	return v, p, nil
+}
+
 // loadPayloadMetadata opens the vault for callers that only need its metadata.
-// The decrypted token is cleared from the returned payload; the memory pool
-// holds the real token sealed. Callers that need the token must use
-// loadPayload or currentToken.
+// The returned payload never carries a token: version 3 reads only the state
+// block, with no token plaintext created or kept in memory.
 func loadPayloadMetadata() (*vaultFile, *vaultPayload, error) {
-	v, p, err := loadPayload()
+	v, p, err := loadPayloadState()
 	if err != nil {
 		return v, p, err
 	}
 	p.Token = ""
 	return v, p, nil
+}
+
+func storedTokenMatches(p *vaultPayload, token string) bool {
+	if p == nil {
+		return false
+	}
+	if p.TokenFp != "" {
+		return fingerprint(token) == p.TokenFp
+	}
+	if p.Token != "" {
+		return fingerprint(token) == fingerprint(p.Token)
+	}
+	return false
 }
 
 func lockVault(reason string) error {
@@ -89,7 +129,7 @@ func lockVault(reason string) error {
 	}
 	defer release()
 
-	v, p, err := loadPayload()
+	v, p, err := loadPayloadState()
 	if err != nil {
 		if os.IsNotExist(err) {
 			return errors.New(L("尚未保存令牌，没有可锁定的内容", "no token stored, so there is nothing to lock"))
@@ -99,8 +139,8 @@ func lockVault(reason string) error {
 	p.Locked = true
 	p.LockedAt = time.Now().Format(time.RFC3339)
 	p.LockReason = reason
-	// Re-seal under a fresh salt and nonce.
-	nv, err := sealPayload(p, v.Mode, passphrase())
+	// Version 3 rewrites only the state block and keeps the token ciphertext.
+	nv, err := sealVaultUpdate(v, p)
 	if err != nil {
 		return err
 	}
@@ -109,7 +149,9 @@ func lockVault(reason string) error {
 	if err := writeVault(nv); err != nil {
 		return err
 	}
-	installMemoryTokenPool(nv, p)
+	// We could not see the token in this path, so the safest thing to do with
+	// any previously loaded copy is to remove the whole pool.
+	clearMemoryTokenPool()
 	p.Token = ""
 	return nil
 }
@@ -126,14 +168,14 @@ func unlockVault(token string) error {
 	}
 	defer release()
 
-	v, p, err := loadPayload()
+	v, p, err := loadPayloadState()
 	if err != nil {
 		if os.IsNotExist(err) {
 			return errors.New(L("尚未保存令牌，没有可解锁的内容", "no token stored, so there is nothing to unlock"))
 		}
 		return err
 	}
-	if fingerprint(token) != fingerprint(p.Token) {
+	if !storedTokenMatches(p, token) {
 		if p.TokenType != "classic" || p.AccountHash == "" {
 			return errors.New(L("那不是当初保存的令牌", "that is not the stored token"))
 		}
@@ -148,7 +190,7 @@ func unlockVault(token string) error {
 	p.Locked = false
 	p.LockedAt = ""
 	p.LockReason = ""
-	nv, err := sealPayload(p, v.Mode, passphrase())
+	nv, err := sealVaultUpdate(v, p)
 	if err != nil {
 		return err
 	}
@@ -157,8 +199,12 @@ func unlockVault(token string) error {
 	if err := writeVault(nv); err != nil {
 		return err
 	}
-	installMemoryTokenPool(nv, p)
-	p.Token = ""
+	// A version 3 unlock never decrypted the stored token. A legacy vault is
+	// migrated here with the token it had to decrypt, so seed its pool once.
+	if p.Token != "" {
+		installMemoryTokenPool(nv, p)
+		p.Token = ""
+	}
 	return nil
 }
 

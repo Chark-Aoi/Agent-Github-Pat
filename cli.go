@@ -294,7 +294,7 @@ func cliWhoami() int {
 	// whoami sends the stored token to api.github.com, so it is a cloud
 	// operation and goes through the same gate as a push. Check for a usable
 	// vault first: a fresh install should not offer bait for nothing.
-	if _, err := currentToken(); err != nil {
+	if err := requireStoredToken(); err != nil {
 		if locked, reason := isLocked(); locked {
 			entry.Decision = "deny-locked"
 			writeAudit(entry)
@@ -357,19 +357,61 @@ func currentToken() (string, error) {
 		return "", err
 	}
 	defer release()
-	v, p, err := loadPayload()
+	v, p, err := loadPayloadState()
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", fmt.Errorf("%s", L("尚未保存令牌；请先运行 ghgit token init", "no token stored; run ghgit token init"))
 		}
 		return "", err
 	}
-	_ = v
 	if p.Locked {
 		return "", ErrLocked
 	}
+	if !p.HasToken {
+		return "", fmt.Errorf("%s", L("尚未保存令牌；请先运行 ghgit token init", "no token stored; run ghgit token init"))
+	}
+	if p.Token == "" {
+		// Version 3: the token block is decrypted only here, after the locked
+		// state has already been ruled out.
+		p, err = openPayload(v, passphrase())
+		if err != nil {
+			return "", err
+		}
+		if p.Locked {
+			return "", ErrLocked
+		}
+	}
+	installMemoryTokenPool(v, p)
 	if tok, ok := realMemoryToken(); ok && fingerprint(tok) == fingerprint(p.Token) {
+		p.Token = ""
 		return tok, nil
 	}
-	return p.Token, nil
+	tok := p.Token
+	p.Token = ""
+	return tok, nil
+}
+
+// requireStoredToken checks that a usable token exists without decrypting it.
+// It is used before the approval gate so a waiting command never brings the
+// real token into memory just to discover that there is nothing to release.
+func requireStoredToken() error {
+	release, err := acquireStateMutex("vault", vaultMutexTimeout)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, p, err := loadPayloadState()
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("%s", L("尚未保存令牌；请先运行 ghgit token init", "no token stored; run ghgit token init"))
+		}
+		return err
+	}
+	if p.Locked {
+		return ErrLocked
+	}
+	if !p.HasToken {
+		return fmt.Errorf("%s", L("尚未保存令牌；请先运行 ghgit token init", "no token stored; run ghgit token init"))
+	}
+	return nil
 }

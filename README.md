@@ -12,9 +12,14 @@ Everything else follows from that one property.
   An agent cannot borrow the user's git config, credential store, or SSH keys,
   because the bundled tree only reads the config shipped beside it.
 - Stores one token in an encrypted vault (`%APPDATA%\gh-token-broker\vault.json`),
-  sealed with a passphrase (PBKDF2-SHA256 600k + AES-256-GCM). The production
-  build accepts passphrase vaults only; the arena build keeps a disposable
-  DPAPI vault.
+  sealed with a passphrase (PBKDF2-SHA256 600k + AES-256-GCM). Version 3 of the
+  format keeps two independently sealed blocks: a state block (lock state,
+  hotkey hash, login, token type, account hash, has-token flag and token
+  fingerprint) and a token block (the token alone). The production build
+  accepts passphrase vaults only; the arena build keeps a disposable DPAPI
+  vault. A version 1 or 2 vault still opens; until it is rewritten as version 3,
+  reading its state decrypts the old single block, which also contains the
+  token. The first lock, unlock, hotkey change or save migrates it.
 - The passphrase is read from `GHTB_PASSPHRASE` in the environment of each
   `ghgit` process.
 - A production build does not open an old DPAPI vault. Saving the token with a
@@ -114,13 +119,21 @@ The real token itself is sealed in a memguard enclave
 pool; the active entry holds ciphertext instead of a plaintext slice. A lookup opens the enclave into a locked memory buffer, copies the token
 for that use and destroys the buffer immediately. The 30 fakes stay plaintext so
 their prompt guidance and rotation remain visible. This protects the resident
-copy against plain memory scans and swapping. It is not a boundary while the
-token is in use: the vault load, approval gate, HTTP Authorization
-header, git child environment (`GHTB_CRED`) and askpass helper all need the
-plaintext token, so a same-user process that can read memory can still capture
-it during that window. Vault reads that only need metadata clear the payload's
-token after loading, but load, unlock and the final authentication path still
-open the real token.
+copy against plain memory scans and swapping.
+
+The version 3 vault is split so that the pre-approval paths do not decrypt the
+token at all. The configuration page, `token init`/`status`, `task new`, the
+gated command preflight, and the gate while it waits for the shortcut and
+injects approval keys open only the state block. Locking, unlocking and
+changing the hotkey rewrite only that state block; unlocking matches the stored
+token by the fingerprint recorded in state. `token whoami` checks state and
+waits for the gate before it opens the token block. Only after the gate releases
+a task does the process decrypt the token block and build the memory pool, and
+the plaintext is then needed by the vault payload, the HTTP Authorization
+header, the git child environment (`GHTB_CRED`) and the askpass helper. A
+same-user process that can read memory can still capture it during that window.
+Legacy version 1/2 vaults are the exception until they are rewritten: their
+single block contains the token, so reading their state decrypts it.
 
 The 30 fakes are mixed: 22 are pure random token-shaped strings, of which 6 are
 resident rotating slots, and 8 carry prompt fragments. The rotating slots get
@@ -141,8 +154,9 @@ the model can ignore them, and the active real entry is still in the pool.
 The pool is obfuscation, not a security boundary. A same-user process that can
 read memory and knows this code can find the active slot; sealing that slot does
 not hide the token once it is opened for a request, and the request path and
-git's `GHTB_CRED` environment still hold it in plaintext. A vault load also
-briefly decrypts the token into the payload. The pool makes a plain memory scan
+git's `GHTB_CRED` environment still hold it in plaintext. After approval, the
+vault load that builds the pool also briefly decrypts the token into the
+payload. The pool makes a plain memory scan
 show plausible tokens instead of one, the rotating slots make repeated broad
 scans noisy, and memguard keeps the long-lived copy encrypted and out of swap;
 none of this makes the real token unreadable to a process that can read memory

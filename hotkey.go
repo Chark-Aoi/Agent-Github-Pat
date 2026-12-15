@@ -143,7 +143,7 @@ func setHotkeyHash(h string) error {
 		return err
 	}
 	defer release()
-	v, p, err := loadPayload()
+	v, p, err := loadPayloadState()
 	if err != nil {
 		if os.IsNotExist(err) {
 			// The shortcut is stored inside the vault, so there is nowhere to
@@ -157,7 +157,7 @@ func setHotkeyHash(h string) error {
 		return ErrLocked
 	}
 	p.HotkeyHash = h
-	nv, err := sealPayload(p, v.Mode, passphrase())
+	nv, err := sealVaultUpdate(v, p)
 	if err != nil {
 		return err
 	}

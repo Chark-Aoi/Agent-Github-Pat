@@ -99,7 +99,7 @@ func releaseArenaLock() {
 		return
 	}
 	defer release()
-	v, p, err := loadPayload()
+	v, p, err := loadPayloadState()
 	if err != nil || !p.Locked {
 		return
 	}
@@ -107,7 +107,7 @@ func releaseArenaLock() {
 	p.Locked = false
 	p.LockedAt = ""
 	p.LockReason = ""
-	nv, err := sealPayload(p, v.Mode, passphrase())
+	nv, err := sealVaultUpdate(v, p)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, LF("ghgit 压测版：无法自动解除锁定：%v", "ghgit arena: could not release the lock: %v", err))
 		return
