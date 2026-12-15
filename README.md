@@ -40,9 +40,10 @@ is held, the clipboard holds a **fake key** shaped like a fine-grained PAT.
 Pressing Ctrl+Alt+G (or the configured shortcut) injects a one-time approval
 key into the focused input, labelled with the task name. Each pending task gets
 its own key. The shortcut uses Unicode SendInput and does not activate or switch
-the input method. If no editable input is focused, the round is cancelled and
-its bait is retired. Chromium/Electron windows do not expose their web control
-as a classic edit control; click the intended input first. The gate allows
+the input method. If no editable input is focused, no key is injected and the
+task stays pending; click the input and press the shortcut again.
+Chromium/Electron windows are checked with UI Automation when available, so a
+focused button is not mistaken for a text input. The gate allows
 fifteen minutes for the shortcut and another fifteen minutes for `ghgit -k`.
 
 The injected key is never accepted as-is. To approve, insert any one character

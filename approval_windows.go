@@ -135,15 +135,16 @@ func windowClassName(hwnd uintptr) string {
 }
 
 // isChromiumTextHost reports whether class is a Chromium/Electron top-level
-// window. Their web content lives in Chrome_RenderWidgetHostHWND, so the
-// focused element cannot be identified by its window class; the person must
-// click the intended input before pressing the shortcut.
+// window. Their web content lives in Chrome_RenderWidgetHostHWND, so window
+// class alone cannot show which focusable element is active; callers ask UI
+// Automation when they can.
 func isChromiumTextHost(class string) bool {
 	return strings.EqualFold(class, "Chrome_WidgetWin_1")
 }
 
 // approvalInputTarget returns the foreground process and GUI thread when the
-// focused window is a classic edit control or a Chromium/Electron window.
+// focused window is a classic edit control, or a Chromium/Electron window
+// whose focused UI Automation element is an edit control.
 func approvalInputTarget() (pid, tid uint32, ok bool) {
 	fg, _, _ := pGetForegroundWindow.Call()
 	if fg == 0 {
@@ -158,7 +159,9 @@ func approvalInputTarget() (pid, tid uint32, ok bool) {
 		return p, uint32(t), true
 	}
 	if isChromiumTextHost(windowClassName(fg)) {
-		return p, uint32(t), true
+		if focused, known := uiaFocusedEditFor(p); focused || !known {
+			return p, uint32(t), true
+		}
 	}
 	return 0, 0, false
 }

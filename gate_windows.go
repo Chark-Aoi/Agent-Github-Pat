@@ -36,24 +36,27 @@ func gateToken(summary, taskName string) (token string, ok bool) {
 
 	printGatePrompt(task)
 
-	if !waitForApprovalHotkey(hotkeyHash(), approvalHotkeyWait) {
-		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 等待快捷键超时，已注销。\n", "ghgit: task %s timed out waiting for the shortcut and is cancelled.\n", task.Name))
-		return "", false
-	}
-	if locked, _ := isLocked(); locked {
-		return "", false
-	}
-	injected, noInput := injectApprovalKey(task, key)
-	if !injected {
-		if noInput {
-			fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 快捷键按下时没有选中输入框，任务 %s 已注销。\n", "ghgit: no text input was focused when the shortcut was pressed; task %s is cancelled.\n", task.Name))
-			retireDecoy(decoy)
-			if current := readClipboard(); current == decoy {
-				_ = setClipboard("")
-			}
-		} else {
-			fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 审批密钥注入失败，任务 %s 已注销。\n", "ghgit: could not inject the approval key; task %s is cancelled.\n", task.Name))
+	hotkeyDeadline := time.Now().Add(approvalHotkeyWait)
+	var injected bool
+	for {
+		remaining := time.Until(hotkeyDeadline)
+		if remaining <= 0 || !waitForApprovalHotkey(hotkeyHash(), remaining) {
+			fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 等待快捷键超时，已注销。\n", "ghgit: task %s timed out waiting for the shortcut and is cancelled.\n", task.Name))
+			return "", false
 		}
+		if locked, _ := isLocked(); locked {
+			return "", false
+		}
+		var noInput bool
+		injected, noInput = injectApprovalKey(task, key)
+		if injected {
+			break
+		}
+		if noInput {
+			fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 当前没有文本输入框，审批密钥未注入；任务 %s 仍然有效，点击文本输入框后再按一次审批快捷键。\n", "ghgit: no text input is focused, so the approval key was not injected; task %s is still active. Click a text input and press the approval shortcut again.\n", task.Name))
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 审批密钥注入失败，任务 %s 已注销。\n", "ghgit: could not inject the approval key; task %s is cancelled.\n", task.Name))
 		return "", false
 	}
 	if err := markTaskInjected(task.ID); err != nil {
@@ -86,13 +89,15 @@ func gateToken(summary, taskName string) (token string, ok bool) {
 
 func printGatePrompt(task *pendingTask) {
 	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 已登记。\n", "ghgit: task %s registered.\n", task.Name))
-	fmt.Fprintln(os.Stderr, L("ghgit: 请先点击一个文本输入框，再按审批快捷键；快捷键按下时若没有输入框，任务会立即注销。", "ghgit: click into a text input first, then press the approval shortcut; if no input is focused at that moment, the task is cancelled immediately."))
+	fmt.Fprintln(os.Stderr, L("ghgit: 请先点击一个文本输入框，再按审批快捷键；若还没选中输入框，任务会继续等待，点好后再按一次即可。", "ghgit: click into a text input first, then press the approval shortcut; if no input is selected yet, the task stays pending, so click an input and press again."))
 	fmt.Fprintln(os.Stderr, L("ghgit: 快捷键只把审批密钥注入当前输入框，且只注入一次；拿到后把密钥任意插入一个字符，再运行 ghgit -k <结果> 放行。", "ghgit: the shortcut only injects the approval key into the focused input, once; after reading it, insert one character anywhere and run ghgit -k <result> to release."))
 }
 
-// injectApprovalKey makes the focus decision once for all tasks in this press
-// and serializes the actual typing so keys from several gates cannot interleave.
-// noInput is true only when the shared decision is that no text input had focus.
+// injectApprovalKey coordinates the focus decision across gates for one
+// shortcut press and serializes the actual typing so keys from several
+// gates cannot interleave. A no-input decision may be upgraded if a text
+// input has gained focus since, so a missed click does not cancel the task.
+// noInput is true only when no text input is focused and no key was injected.
 func injectApprovalKey(task *pendingTask, key string) (injected, noInput bool) {
 	release, err := acquireStateMutex("inject", 30*time.Second)
 	if err != nil {
@@ -109,7 +114,14 @@ func injectApprovalKey(task *pendingTask, key string) (injected, noInput bool) {
 			return false, true
 		}
 	} else if !input {
-		return false, true
+		if !hasTarget {
+			return false, true
+		}
+		// A previous press had no input. Now a text input has focus, so
+		// let this press inject instead of reusing the old refusal.
+		if err := writeApprovalDecision(true); err != nil {
+			return false, false
+		}
 	}
 	if !waitForApprovalChordRelease(3 * time.Second) {
 		return false, false
