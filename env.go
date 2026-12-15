@@ -96,7 +96,9 @@ func resolveStateDir() string {
 	return dir
 }
 
-// gitRoot resolves the bundled git tree.
+// gitRoot resolves the git tree. GHTB_GIT_ROOT is an explicit override; without
+// it, an existing tree next to the executable is used, and otherwise the
+// embedded MinGit is unpacked there on first use.
 func gitRoot() (string, error) {
 	if v := os.Getenv("GHTB_GIT_ROOT"); v != "" {
 		if isGitRoot(v) {
@@ -109,21 +111,11 @@ func gitRoot() (string, error) {
 		return "", err
 	}
 	base := filepath.Dir(exe)
-	candidates := []string{
-		filepath.Join(base, "git"),
-		filepath.Join(base, "dist", "git"),
-		filepath.Join(base, "..", "dist", "git"),
+	root, err := resolveGitRoot(base)
+	if err != nil {
+		return "", fmt.Errorf("%s", LF("在 %s 附近找不到随附的 git，且未能解压内嵌的 git：%v", "bundled git not found near %s and the embedded git could not be extracted: %v", base, err))
 	}
-	for _, c := range candidates {
-		if isGitRoot(c) {
-			abs, err := filepath.Abs(c)
-			if err == nil {
-				return abs, nil
-			}
-			return c, nil
-		}
-	}
-	return "", fmt.Errorf("%s", LF("在 %s 附近找不到随附的 git", "bundled git not found near %s", base))
+	return root, nil
 }
 
 func isGitRoot(p string) bool {
@@ -149,7 +141,9 @@ func gitExe(root string) string {
 // pathDirs returns the directories that must precede everything else on PATH so
 // that helper processes spawned by git (receive-pack, upload-pack, rev-list, the
 // shell-script subcommands) resolve to our bundled copy instead of any git the
-// user happens to have installed.
+// user happens to have installed. The UCrt64 MinGit build puts
+// git-remote-https.exe in ucrt64/bin rather than libexec/git-core, so that
+// directory has to be on PATH as well.
 func pathDirs(root string) []string {
 	return []string{
 		filepath.Join(root, "cmd"),

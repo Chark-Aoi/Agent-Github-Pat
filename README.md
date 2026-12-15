@@ -9,10 +9,15 @@ ghgit and needs approval.
 
 ## What it does
 
-- Runs git from a private MinGit tree (`dist/git`, or `GHTB_GIT_ROOT`). Git
-  gets a generated empty global config, the tree's own system config, and no
-  credential manager; the user's stored credentials stay outside the agent's
-  view.
+- Runs git from a private MinGit tree embedded in the executable. On the first
+  git command it is unpacked to a `git` directory beside `ghgit.exe`. An
+  existing `git`, `dist/git`, or `../dist/git` tree, or `GHTB_GIT_ROOT`, is used
+  instead. Git gets a generated empty global config, the tree's own system
+  config, and no credential manager; the user's stored credentials stay outside
+  the agent's view. The wrapper sets `GIT_EXEC_PATH` to
+  `ucrt64/libexec/git-core` and puts the tree's `cmd`, `ucrt64/bin`, `usr/bin`,
+  and `ucrt64/libexec/git-core` on PATH, so helpers such as the UCrt64 build's
+  `git-remote-https.exe` are found.
 - Keeps the token in `%APPDATA%\gh-token-broker\vault.json`. New vaults use
   Windows DPAPI by default and open without a passphrase for the current
   Windows account. Passphrase mode (PBKDF2-SHA256 600k + AES-256-GCM) is
@@ -160,8 +165,12 @@ in the arena vault.
 
 ## Building
 
-Run on Windows x64. To execute the result, put a MinGit tree at `dist/git` (or
-point `GHTB_GIT_ROOT` at it). The repository does not track that tree.
+Run on Windows x64. The repository tracks the MinGit archive at
+`assets/mingit.zip`, and the build embeds it; the resulting `ghgit.exe` is
+self-contained. On first use it extracts to `git` beside the executable unless
+an existing `git`, `dist/git`, or `../dist/git` tree is present; `GHTB_GIT_ROOT`
+still overrides the search. The archive contains the Git for Windows license
+files.
 
 ```
 cmd /c build.cmd          # ghgit.exe
@@ -172,5 +181,10 @@ Go and `git` must be on PATH; garble needs `git` to patch the linker. The
 script installs garble v0.18.0 into `.gopath/bin` on first use and uses
 `goproxy.cn` when `GOPROXY` is unset. For a debug build with original names,
 use `go build -trimpath -ldflags "-s -w -H windowsgui"`. Run `go vet ./...`
-and `go test ./...` before committing. Built executables, `dist/git`, local
-vault state, and caches are ignored.
+and `go test ./...` before committing.
+
+To update the embedded tree, unpack a MinGit (UCrt64) release and zip its
+contents (without an extra top-level directory) to `assets/mingit.zip`; keep the
+license files in the archive.
+
+Built executables, `dist/git`, local vault state, and caches are ignored.
