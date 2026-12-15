@@ -19,12 +19,18 @@ func hardenPath(p string) {
 	if err != nil || u.Username == "" {
 		return
 	}
-	cmd := exec.Command("icacls", p, "/inheritance:r", "/grant:r", u.Username+":F")
+	grant := u.Username + ":F"
+	if st, err := os.Stat(p); err == nil && st.IsDir() {
+		// New files inside the state directory (ui.log, audit log) must keep
+		// access. Without the inheritable flags, icacls leaves them with the
+		// token's default DACL or, for files that existed before the directory
+		// was tightened, no DACL at all.
+		grant = u.Username + ":(OI)(CI)F"
+	}
+	cmd := exec.Command("icacls", p, "/inheritance:r", "/grant:r", grant)
 	hideChildWindow(cmd)
 	_ = cmd.Run()
 }
 
 // hardenFile is hardenPath for a file, with the same best-effort contract.
 func hardenFile(p string) { hardenPath(p) }
-
-var _ = os.Getpid
