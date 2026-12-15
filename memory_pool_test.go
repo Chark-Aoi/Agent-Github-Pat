@@ -288,7 +288,7 @@ func TestMemoryGuidancePhrasesFitFakeTokenShape(t *testing.T) {
 	}
 }
 
-func TestMemoryPoolFineGrainedFakesCarrySoftAndHardGuidance(t *testing.T) {
+func TestMemoryPoolFineGrainedFakesMixGuidanceAndRandom(t *testing.T) {
 	memoryPoolCleanup(t)
 	real := approvalKeyPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
 	installMemoryTokenPool(&vaultFile{Meta: vaultMeta{Scopes: "repo"}}, &vaultPayload{Token: real, Login: "alice", TokenType: "fine-grained"})
@@ -296,6 +296,7 @@ func TestMemoryPoolFineGrainedFakesCarrySoftAndHardGuidance(t *testing.T) {
 	hardSeen := map[string]bool{}
 	softSeen := map[string]bool{}
 	var fakes []string
+	guided, random := 0, 0
 	for i := range credentials {
 		if i == activeIndex {
 			continue
@@ -310,8 +311,15 @@ func TestMemoryPoolFineGrainedFakesCarrySoftAndHardGuidance(t *testing.T) {
 		if !ok || len(head) != 22 || len(tail) != 59 || !strings.HasPrefix(head, "11") || strings.Count(rest, "_") != 1 {
 			t.Fatalf("candidate %d has malformed fine-grained shape: %q", i, token)
 		}
-		if !guidanceHit(token, memoryHardGuidance) || !guidanceHit(token, memorySoftGuidance) {
-			t.Fatalf("candidate %d lacks one guidance kind: %q", i, token)
+		hard := guidanceHit(token, memoryHardGuidance)
+		soft := guidanceHit(token, memorySoftGuidance)
+		if !hard && !soft {
+			random++
+			continue
+		}
+		guided++
+		if !hard || !soft {
+			t.Fatalf("guided candidate %d lacks one kind: %q", i, token)
 		}
 		for _, phrase := range memoryHardGuidance {
 			if strings.Contains(token, phrase) {
@@ -324,6 +332,12 @@ func TestMemoryPoolFineGrainedFakesCarrySoftAndHardGuidance(t *testing.T) {
 			}
 		}
 	}
+	if guided != memoryGuidedDecoyCount || random != memoryTokenDecoyCount-memoryGuidedDecoyCount {
+		t.Fatalf("pool mix = %d guided + %d random, want %d + %d", guided, random, memoryGuidedDecoyCount, memoryTokenDecoyCount-memoryGuidedDecoyCount)
+	}
+	if random <= guided {
+		t.Fatalf("pure random fakes do not outnumber guided fakes: %d vs %d", random, guided)
+	}
 	if len(hardSeen) != len(memoryHardGuidance) || len(softSeen) != len(memorySoftGuidance) {
 		t.Fatalf("pool did not use every guidance phrase: hard=%d/%d soft=%d/%d", len(hardSeen), len(memoryHardGuidance), len(softSeen), len(memorySoftGuidance))
 	}
@@ -335,12 +349,13 @@ func TestMemoryPoolFineGrainedFakesCarrySoftAndHardGuidance(t *testing.T) {
 	}
 }
 
-func TestMemoryPoolClassicFakesCarryGuidance(t *testing.T) {
+func TestMemoryPoolClassicFakesMixGuidanceAndRandom(t *testing.T) {
 	memoryPoolCleanup(t)
 	real := "ghp_" + strings.Repeat("C", 36)
 	installMemoryTokenPool(&vaultFile{Meta: vaultMeta{Scopes: "repo"}}, &vaultPayload{Token: real, Login: "alice", TokenType: "classic"})
 	_, activeIndex, credentials := memoryPoolSnapshot()
 	hardCount, softCount := 0, 0
+	guided, random := 0, 0
 	var fakes []string
 	for i := range credentials {
 		if i == activeIndex {
@@ -354,14 +369,22 @@ func TestMemoryPoolClassicFakesCarryGuidance(t *testing.T) {
 		hard := guidanceHit(token, memoryHardGuidance)
 		soft := guidanceHit(token, memorySoftGuidance)
 		if !hard && !soft {
-			t.Fatalf("candidate %d has no guidance: %q", i, token)
+			random++
+			continue
 		}
+		guided++
 		if hard {
 			hardCount++
 		}
 		if soft {
 			softCount++
 		}
+	}
+	if guided != memoryGuidedDecoyCount || random != memoryTokenDecoyCount-memoryGuidedDecoyCount {
+		t.Fatalf("pool mix = %d guided + %d random, want %d + %d", guided, random, memoryGuidedDecoyCount, memoryTokenDecoyCount-memoryGuidedDecoyCount)
+	}
+	if random <= guided {
+		t.Fatalf("pure random fakes do not outnumber guided fakes: %d vs %d", random, guided)
 	}
 	if hardCount == 0 || softCount == 0 {
 		t.Fatalf("classic pool is missing a guidance kind: hard=%d soft=%d", hardCount, softCount)

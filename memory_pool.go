@@ -11,7 +11,13 @@ import (
 // real GitHub token whenever a process decrypts the vault. They are only
 // memory obfuscation: every GitHub request, vault unlock and -k release still
 // uses the active real credential alone.
-const memoryTokenDecoyCount = 12
+//
+// Most fakes are pure random so the pool still reads as a real token dump;
+// only memoryGuidedDecoyCount carry prompt guidance.
+const (
+	memoryTokenDecoyCount  = 24
+	memoryGuidedDecoyCount = 8
+)
 
 // memoryCredential is the one type used for the real token and for every fake
 // token in the pool. Each entry carries the same kind of metadata and is
@@ -270,19 +276,36 @@ func randomMemoryIndex(n int) int {
 	return int(v.Int64())
 }
 
+func shuffleMemoryCredentials(credentials []memoryCredential) {
+	for i := len(credentials) - 1; i > 0; i-- {
+		j := randomMemoryIndex(i + 1)
+		credentials[i], credentials[j] = credentials[j], credentials[i]
+	}
+}
+
 func buildMemoryCredentials(real, tokenType, login, scopes, accountHash string, locked bool) ([]memoryCredential, int) {
 	fakes := make([]memoryCredential, 0, memoryTokenDecoyCount)
 	seen := map[string]struct{}{real: {}}
+	guided := memoryGuidedDecoyCount
+	if guided > memoryTokenDecoyCount {
+		guided = memoryTokenDecoyCount
+	}
 	hards := shuffledGuidance(memoryHardGuidance)
 	softs := shuffledGuidance(memorySoftGuidance)
 	for attempts := 0; len(fakes) < memoryTokenDecoyCount && attempts < memoryTokenDecoyCount*8; attempts++ {
-		div := len(hards)
-		if div == 0 {
-			div = 1
+		var fake string
+		var err error
+		if len(fakes) < guided {
+			div := len(hards)
+			if div == 0 {
+				div = 1
+			}
+			hard := guidanceAt(hards, attempts)
+			soft := guidanceAt(softs, attempts+attempts/div)
+			fake, err = newGuidedTokenLike(real, hard, soft)
+		} else {
+			fake, err = newTokenLike(real)
 		}
-		hard := guidanceAt(hards, attempts)
-		soft := guidanceAt(softs, attempts+attempts/div)
-		fake, err := newGuidedTokenLike(real, hard, soft)
 		if err != nil {
 			break
 		}
@@ -295,6 +318,7 @@ func buildMemoryCredentials(real, tokenType, login, scopes, accountHash string, 
 		seen[fake] = struct{}{}
 		fakes = append(fakes, newMemoryCredential(fake, tokenType, login, scopes, accountHash))
 	}
+	shuffleMemoryCredentials(fakes)
 	if locked {
 		return fakes, -1
 	}

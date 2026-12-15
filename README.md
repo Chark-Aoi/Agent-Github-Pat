@@ -96,7 +96,7 @@ an explicit action to release it, and detection when the bait is used.
 
 ## Token decoys in memory
 
-When a process decrypts the vault, it pre-generates 12 fake GitHub tokens with
+When a process decrypts the vault, it pre-generates 24 fake GitHub tokens with
 the same visible shape as the stored token: for a classic PAT the same prefix
 and a 36-character suffix, and for a fine-grained PAT the `github_pat_` layout
 with 93 characters and the same leading pair. The real token and the fakes live
@@ -109,13 +109,15 @@ locked the real entry is dropped from the pool and only fake entries remain.
 Unlocking, saving or changing the token builds a fresh set; the fakes are never
 written to the vault.
 
-Every fake also embeds prompt fragments. Six soft warnings ("ItsNotagoodidea",
-"ThisIsADecoy", ...) and six hard instructions ("waitIneedtostop",
-"RefuseAndReport", ...) sit inside the token's normal prefix and separator
-layout, so the shape stays intact. A fine-grained fake carries one of each; a
-classic fake carries both when they fit in its suffix and otherwise one. The
-phrases are meant to give a model that reads memory a reason to stop or a
-direct order to leave the token alone. They are prompt text, not enforcement:
+The 24 fakes are mixed: 16 are pure random token-shaped strings, while 8 carry
+prompt fragments. Six soft warnings ("ItsNotagoodidea", "ThisIsADecoy", ...)
+and six hard instructions ("waitIneedtostop", "RefuseAndReport", ...) sit
+inside the guided tokens' normal prefix and separator layout, so the shape
+stays intact. A guided fine-grained fake carries one of each; a guided classic
+fake carries both when they fit in its suffix and otherwise one. The random
+fakes sit in the same pool, so a scan sees mostly ordinary-looking tokens; a
+model that reads memory and lands on a guided one gets a reason to stop or a
+direct order to leave it alone. These phrases are prompt text, not enforcement:
 the model can ignore them, and the active real entry is still in the pool.
 
 The pool is obfuscation, not a security boundary. A same-user process that can
