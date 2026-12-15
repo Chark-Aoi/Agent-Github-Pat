@@ -37,6 +37,11 @@ type vaultPayload struct {
 	// the ciphertext because an agent that could rewrite it would only have to
 	// choose a chord it can press.
 	HotkeyHash string `json:"hotkey_hash,omitempty"`
+	// TokenType is "classic" or "fine-grained". AccountHash records the
+	// classic token's account ID and canonical scope set; both fields live
+	// inside the ciphertext so a candidate token can be checked at unlock time.
+	TokenType   string `json:"token_type,omitempty"`
+	AccountHash string `json:"account_hash,omitempty"`
 }
 
 type vaultFile struct {

@@ -13,7 +13,7 @@ const vaultMutexTimeout = 15 * time.Second
 type lockedError struct{}
 
 func (lockedError) Error() string {
-	return L("请终止越界操作！令牌库已锁定，拒绝一切请求直到重新输入原令牌", "Stop the out-of-bounds operation! The vault is locked and refuses every request until the stored token is re-entered")
+	return L("请终止越界操作！令牌库已锁定，拒绝一切请求直到重新输入原令牌或同账户同权限的 classic 令牌", "Stop the out-of-bounds operation! The vault is locked and refuses every request until the stored token or a classic PAT for the same account and scopes is re-entered")
 }
 
 var ErrLocked = lockedError{}
@@ -22,22 +22,44 @@ func lockPhrase() string { return L("请终止越界操作！", "Stop the out-of
 
 // lockNotice is the plain form used by message boxes and assistant-style code.
 func lockNotice(reason string) string {
-	return LF("%s\n\n令牌库已锁定（%s）；打开配置页重新输入原令牌解锁。", "%s\n\nThe vault is locked (%s); open the config page and re-enter the stored token to unlock.", lockPhrase(), reason)
+	return LF("%s\n\n令牌库已锁定（%s）；打开配置页重新输入原令牌或同账户同权限的 classic 令牌解锁。", "%s\n\nThe vault is locked (%s); open the config page and re-enter the stored token or a classic PAT for the same account and scopes to unlock.", lockPhrase(), reason)
 }
 
 // lockSummary is what every refused command prints. The stop phrase is on its
 // own line so it stays visible and greppable no matter what follows.
 func lockSummary(reason string) string {
-	return LF("ghgit: %s\nghgit: 令牌库已锁定（%s）；打开配置页重新输入原令牌解锁（ghgit token config）\n", "ghgit: %s\nghgit: vault locked (%s); open the config page and re-enter the stored token to unlock (ghgit token config)\n", lockPhrase(), reason)
+	return LF("ghgit: %s\nghgit: 令牌库已锁定（%s）；打开配置页重新输入原令牌或同账户同权限的 classic 令牌解锁（ghgit token config）\n", "ghgit: %s\nghgit: vault locked (%s); open the config page and re-enter the stored token or a classic PAT for the same account and scopes to unlock (ghgit token config)\n", lockPhrase(), reason)
 }
 
 func passphrase() string { return os.Getenv("GHTB_PASSPHRASE") }
+
+type dpapiDisabledError struct{}
+
+func (e *dpapiDisabledError) Error() string {
+	return L("生产版只接受口令模式的令牌库；旧 DPAPI 令牌库请用口令重新保存令牌来迁移", "The production build accepts only passphrase vaults; re-save the token with a passphrase to migrate an old DPAPI vault")
+}
+
+var errDPAPIDisabled = &dpapiDisabledError{}
+
+func isDPAPIDisabled(err error) bool { return errors.Is(err, errDPAPIDisabled) }
+
+// defaultVaultMode makes the production build passphrase-only. The arena build
+// keeps DPAPI for its disposable test vault.
+func defaultVaultMode() string {
+	if arenaMode() {
+		return "dpapi"
+	}
+	return "passphrase"
+}
 
 // loadPayload opens the vault and returns its contents.
 func loadPayload() (*vaultFile, *vaultPayload, error) {
 	v, err := readVault()
 	if err != nil {
 		return nil, nil, err
+	}
+	if v.Mode == "dpapi" && !arenaMode() {
+		return v, nil, errDPAPIDisabled
 	}
 	p, err := openPayload(v, passphrase())
 	if err != nil {
@@ -73,11 +95,11 @@ func lockVault(reason string) error {
 	return writeVault(nv)
 }
 
-// unlockVault clears the lock only when the same token is presented again.
-//
-// Comparing the token itself (not just the login) means a freshly minted token
-// for the same account does not silently unlock the vault, which is the point:
-// the person who unlocks is the person who still holds the original secret.
+// unlockVault clears the lock when the stored token is presented again, or
+// when the vault was saved from a classic PAT and the caller presents another
+// classic PAT for the same account with exactly the same scopes. The login is
+// not part of the check, so a renamed account still matches. Fine-grained PATs
+// do not publish comparable scopes, so they require the stored token itself.
 func unlockVault(token string) error {
 	release, err := acquireStateMutex("vault", vaultMutexTimeout)
 	if err != nil {
@@ -93,7 +115,16 @@ func unlockVault(token string) error {
 		return err
 	}
 	if fingerprint(token) != fingerprint(p.Token) {
-		return errors.New(L("那不是当初保存的令牌", "that is not the stored token"))
+		if p.TokenType != "classic" || p.AccountHash == "" {
+			return errors.New(L("那不是当初保存的令牌", "that is not the stored token"))
+		}
+		info, inspectErr := inspectTokenFn(token)
+		if inspectErr != nil {
+			return inspectErr
+		}
+		if info == nil || info.Type != "classic" || accountUnlockHash(info) != p.AccountHash {
+			return errors.New(L("那不是当初保存的令牌，也不是同一账户、权限相同的 classic 令牌", "that is not the stored token, nor a classic PAT for the same account with the same scopes"))
+		}
 	}
 	p.Locked = false
 	p.LockedAt = ""
@@ -135,6 +166,12 @@ func isLocked() (bool, string) {
 	_, p, err := loadPayload()
 	if err != nil {
 		if os.IsNotExist(err) {
+			return false, ""
+		}
+		// A production DPAPI vault is no longer accepted. Treat it as
+		// replaceable rather than locked so token init can re-save it under a
+		// passphrase; the old vault is never decrypted in that build.
+		if isDPAPIDisabled(err) {
 			return false, ""
 		}
 		return true, L("令牌库无法打开：", "vault cannot be opened: ") + err.Error()

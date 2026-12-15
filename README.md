@@ -12,7 +12,13 @@ Everything else follows from that one property.
   An agent cannot borrow the user's git config, credential store, or SSH keys,
   because the bundled tree only reads the config shipped beside it.
 - Stores one token in an encrypted vault (`%APPDATA%\gh-token-broker\vault.json`),
-  sealed with DPAPI or with a passphrase (PBKDF2-SHA256 600k + AES-256-GCM).
+  sealed with a passphrase (PBKDF2-SHA256 600k + AES-256-GCM). The production
+  build accepts passphrase vaults only; the arena build keeps a disposable
+  DPAPI vault.
+- The passphrase is read from `GHTB_PASSPHRASE` in the environment of each
+  `ghgit` process.
+- A production build does not open an old DPAPI vault. Saving the token with a
+  passphrase replaces it; the configuration page shows that migration path.
 - Injects the token into git through `GIT_ASKPASS` and an environment variable,
   so it never appears in `git config --list`, on disk, or in the audit log.
 - Classifies every command and refuses the ones that would hand the token or the
@@ -66,9 +72,14 @@ be observed from here; the lock is tripped when it comes back to this program.
 Once locked, every command is refused with `请终止越界操作！` /
 `Stop the out-of-bounds operation!` (exit 7), except `token config`,
 `token unlock`, and double-clicking the executable to open the configuration
-page. The person has to re-enter the stored token to unlock. A fresh token for
-the same account does not unlock it, because the unlock compares the
-fingerprint of the token that was stored.
+page. The person has to re-enter the stored token to unlock, or — when the
+vault was saved from a classic PAT — another classic PAT for the same account
+with exactly the same scopes. The stored token is compared by fingerprint and
+unlocks offline. An alternative classic PAT is checked against GitHub at unlock
+time; a hash of its immutable account ID and canonical scope set must match the
+one recorded at save time (the login name is not part of the check).
+Fine-grained PATs do not publish comparable scopes, and vaults saved before
+this check have no recorded hash, so those accept only the stored token.
 
 There is no single global gate lock any more: each blocked command has its own
 task and approval key, so several pushes can wait at once and one shortcut
@@ -117,7 +128,7 @@ exercises the 200% layout without needing a scaled display.
 
 ```
 ghgit token config                  open the configuration page
-ghgit token init [--mode dpapi|passphrase]   store a token from stdin
+ghgit token init [--mode passphrase]         store a token from stdin
 ghgit token status                  show stored metadata (never the token)
 ghgit token whoami                  validate the token with GitHub
 ghgit token lock | unlock           seal or reopen the vault
@@ -127,6 +138,10 @@ ghgit --task <name> <git command>   name a command that needs approval
 ghgit -k <altered key>              verify an approval key and release its task
 ghgit <git command> [args...]       run git with the bundled tree
 ```
+
+Production `token init` accepts only `--mode passphrase`, and
+`GHTB_PASSPHRASE` must be set for it and for the configuration page. The arena
+build keeps its disposable DPAPI vault unless another mode is chosen.
 
 Wrapper verbs live under `token` (plus `task new` and `-k`) so that
 `ghgit status`, `ghgit init` and `ghgit config` keep meaning what git means

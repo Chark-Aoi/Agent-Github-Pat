@@ -208,6 +208,15 @@ func refreshStatus() {
 			pEnableWindow.Call(uintptr(hwndUnlock), 0)
 			pEnableWindow.Call(uintptr(hwndForget), 0)
 			pEnableWindow.Call(uintptr(hwndHotkey), 1)
+		} else if isDPAPIDisabled(err) {
+			// Production no longer opens DPAPI vaults, but it still lets the
+			// owner replace one with a passphrase vault by saving the token.
+			setWindowText(hwndStatus, L("旧 DPAPI 令牌库已停用；请设置 GHTB_PASSPHRASE 并保存令牌以迁移到口令模式。", "Legacy DPAPI vaults are no longer accepted; set GHTB_PASSPHRASE and save the token to migrate to passphrase mode."))
+			pEnableWindow.Call(uintptr(hwndSave), 1)
+			pEnableWindow.Call(uintptr(hwndLock), 0)
+			pEnableWindow.Call(uintptr(hwndUnlock), 0)
+			pEnableWindow.Call(uintptr(hwndForget), 1)
+			pEnableWindow.Call(uintptr(hwndHotkey), 0)
 		} else {
 			// An unreadable vault fails closed, exactly like a locked one:
 			// otherwise saving a new token over it would be a way out.
@@ -428,7 +437,7 @@ func onSave() {
 func onUnlock() {
 	token := getWindowText(hwndToken)
 	if token == "" {
-		msgBox(L("请输入当初保存的那个令牌。", "Enter the token that was stored."), "ghgit", 0x30)
+		msgBox(L("请输入当初保存的那个令牌，或同一账户、权限相同的 classic 令牌。", "Enter the stored token, or a classic PAT for the same account with the same scopes."), "ghgit", 0x30)
 		return
 	}
 	if isDecoy(token) {
@@ -463,7 +472,7 @@ func onLock() {
 		return
 	}
 	refreshStatus()
-	msgBox(L("已锁定。在重新输入令牌前，所有请求都会被拒绝。", "Locked. Every request is refused until the token is re-entered."), "ghgit", 0x40)
+	msgBox(L("已锁定。在重新输入令牌或同账户同权限的 classic 令牌前，所有请求都会被拒绝。", "Locked. Every request is refused until the stored token or a classic PAT for the same account and scopes is re-entered."), "ghgit", 0x40)
 }
 
 func onForget() {

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -17,6 +20,7 @@ type userInfo struct {
 
 type tokenInfo struct {
 	Login     string
+	UserID    int64
 	Scopes    string
 	ExpiresAt string
 	Type      string
@@ -66,6 +70,7 @@ func inspectToken(token string) (*tokenInfo, error) {
 
 	info := &tokenInfo{
 		Login:     u.Login,
+		UserID:    u.ID,
 		Scopes:    resp.Header.Get("x-oauth-scopes"),
 		ExpiresAt: resp.Header.Get("github-authentication-token-expiration"),
 		Type:      "fine-grained",
@@ -74,6 +79,40 @@ func inspectToken(token string) (*tokenInfo, error) {
 		info.Type = "classic"
 	}
 	return info, nil
+}
+
+// inspectTokenFn is inspectToken behind a variable so tests can simulate a
+// GitHub reply without making a network call.
+var inspectTokenFn = inspectToken
+
+// accountUnlockHash identifies a classic token's account and scope set. The
+// login is excluded because it can change. Fine-grained tokens have no
+// comparable scopes, so they deliberately produce an empty hash.
+func accountUnlockHash(info *tokenInfo) string {
+	if info == nil || info.UserID == 0 || info.Type != "classic" {
+		return ""
+	}
+	scopes := canonicalScopes(info.Scopes)
+	if scopes == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("ghgit-account/v1\n%d\n%s\n%s", info.UserID, info.Type, scopes)))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func canonicalScopes(scopes string) string {
+	seen := make(map[string]bool)
+	parts := make([]string, 0)
+	for _, part := range strings.Split(scopes, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" || seen[part] {
+			continue
+		}
+		seen[part] = true
+		parts = append(parts, part)
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ",")
 }
 
 func firstLine(b []byte) string {
