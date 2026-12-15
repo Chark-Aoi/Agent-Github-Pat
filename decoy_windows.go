@@ -214,13 +214,13 @@ func tripLock(reason string) {
 func offerDecoy(what string) (string, bool) {
 	d, err := decoyToken()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %s 需要令牌，但令牌库读不出来：%v\n", "ghgit: %s needs a token, and the vault cannot be read: %v\n", what, err))
+		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 你要执行的操作需要用户批准：%s，但令牌库读不出来：%v\n", "ghgit: the operation you are about to run needs the user's approval: %s, but the vault cannot be read: %v\n", what, err))
 		return "", false
 	}
 	if err := setClipboard(d); err != nil {
-		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %s 需要令牌，但剪贴板不可用：%v\n", "ghgit: %s needs a token; clipboard unavailable: %v\n", what, err))
+		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 你要执行的操作需要用户批准：%s，但剪贴板不可用：%v\n", "ghgit: the operation you are about to run needs the user's approval: %s, but the clipboard is unavailable: %v\n", what, err))
 		return "", false
 	}
-	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %s 需要令牌。\n", "ghgit: %s needs a token.\n", what))
+	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 你要执行的操作需要用户批准：%s\n", "ghgit: the operation you are about to run needs the user's approval: %s\n", what))
 	return d, true
 }

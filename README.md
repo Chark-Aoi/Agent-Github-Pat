@@ -46,6 +46,11 @@ Chromium/Electron windows are checked with UI Automation when available, so a
 focused button is not mistaken for a text input. The gate allows
 fifteen minutes for the shortcut and another fifteen minutes for `ghgit -k`.
 
+The gate's messages address the agent running the command. They say the
+approval key is on the clipboard, tell the agent not to read it, and instruct
+the agent to ask the user for the key instead of pressing the shortcut itself.
+The clipboard entry is still the bait described below, not an approval key.
+
 The injected key is never accepted as-is. To approve, insert any one character
 anywhere in it and run `ghgit -k <altered key>`. A raw, expired, reused, or fake
 key is rejected, and any bad `-k` immediately locks the vault and prints
