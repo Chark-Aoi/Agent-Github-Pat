@@ -185,6 +185,16 @@ func msgBox(text, title string, flags uintptr) {
 		flags)
 }
 
+// confirmBox asks a yes/no question and returns true only for Yes. It defaults
+// to No so an accidental Enter does not replace an existing vault.
+func confirmBox(text, title string) bool {
+	r, _, _ := pMessageBoxW.Call(uintptr(mainHwnd),
+		uintptr(unsafe.Pointer(utf16Ptr(text))),
+		uintptr(unsafe.Pointer(utf16Ptr(title))),
+		uintptr(0x00000004|0x00000030|0x00000100)) // MB_YESNO | MB_ICONEXCLAMATION | MB_DEFBUTTON2
+	return r == 6 // IDYES
+}
+
 func createChild(class, text string, style uint32, x, y, w, h int32, id int) syscall.Handle {
 	r, _, _ := pCreateWindowExW.Call(0,
 		uintptr(unsafe.Pointer(utf16Ptr(class))),
@@ -218,8 +228,8 @@ func refreshStatus() {
 			pEnableWindow.Call(uintptr(hwndForget), 0)
 			pEnableWindow.Call(uintptr(hwndHotkey), 1)
 		case needsPassphrase(err):
-			setWindowText(hwndStatus, L("请输入口令，然后点击“打开令牌库”。", "Enter the passphrase, then click Open vault."))
-			pEnableWindow.Call(uintptr(hwndSave), 0)
+			setWindowText(hwndStatus, L("该令牌库使用口令。输入口令后点“打开令牌库”，或留空口令保存新令牌，改为 Windows 自动解锁。", "This vault uses a passphrase. Enter it and click Open vault, or save a new token with a blank passphrase to switch to Windows unlock."))
+			pEnableWindow.Call(uintptr(hwndSave), 1)
 			pEnableWindow.Call(uintptr(hwndLock), 0)
 			// Unlock can still bring a locked vault back once the passphrase
 			// and token are entered, without opening the page first.
@@ -500,11 +510,17 @@ func onSave() {
 	// the environment for the vault code.
 	syncPassphraseFromField()
 	mode := selectedVaultMode()
-	if locked, reason := isLocked(); locked {
+	blocked, reason := tokenSaveBlocker()
+	if blocked {
 		setWindowText(hwndToken, "")
 		refreshStatus()
 		msgBox(lockNotice(reason), "ghgit", 0x10)
 		return
+	}
+	if mode == "dpapi" && vaultNeedsPassphrase() {
+		if !confirmBox(L("现有令牌库使用口令。留空保存会用 Windows DPAPI 重建令牌库：原令牌、锁定状态和审批设置将被清除。确定继续吗？", "The existing vault uses a passphrase. Saving with a blank passphrase rebuilds it as a Windows DPAPI vault: the old token, lock state, and approval settings will be cleared. Continue?"), "ghgit") {
+			return
+		}
 	}
 	// The honeypot check runs before anything else: a decoy token means the
 	// caller read it out of the clipboard instead of typing it.

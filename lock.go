@@ -225,3 +225,25 @@ func isLocked() (bool, string) {
 	}
 	return p.Locked, p.LockReason
 }
+
+// tokenSaveBlocker reports whether storing a new token must be refused.
+// A passphrase vault that cannot be opened without its passphrase is
+// replaceable after explicit confirmation: the caller is writing a fresh
+// token, and the old sealed token cannot be read from here anyway. A locked
+// DPAPI vault, a wrong passphrase, and an unreadable vault still fail closed.
+// A passphrase vault's lock state is inside its encrypted state block, so an
+// unopened one cannot be told apart from a locked one; callers must ask the
+// user before replacing it.
+func tokenSaveBlocker() (bool, string) {
+	_, p, err := loadPayloadMetadata()
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, ""
+		}
+		if needsPassphrase(err) {
+			return false, ""
+		}
+		return true, L("令牌库无法打开：", "vault cannot be opened: ") + err.Error()
+	}
+	return p.Locked, p.LockReason
+}

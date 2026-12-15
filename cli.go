@@ -168,6 +168,10 @@ func cliInit(args []string) int {
 		return 7
 	}
 
+	if mode == "dpapi" && vaultNeedsPassphrase() {
+		fmt.Fprintln(os.Stderr, L("注意：现有令牌库使用口令；本次保存会用 Windows DPAPI 重建令牌库，原令牌、锁定状态和审批设置将被清除。", "Note: the existing vault uses a passphrase; this save rebuilds it as a Windows DPAPI vault and discards the old token, lock state, and approval settings."))
+	}
+
 	fmt.Fprintln(os.Stderr, L("正在向 api.github.com 校验令牌…", "Checking the token with api.github.com ..."))
 	msg, err := storeToken(token, mode)
 	if err != nil {
@@ -188,7 +192,7 @@ func storeToken(token, mode string) (string, error) {
 	if mode != "dpapi" && mode != "passphrase" {
 		return "", fmt.Errorf("%s", L("--mode 只能是 dpapi 或 passphrase", "--mode must be dpapi or passphrase"))
 	}
-	if locked, _ := isLocked(); locked {
+	if blocked, _ := tokenSaveBlocker(); blocked {
 		return "", ErrLocked
 	}
 
@@ -212,7 +216,7 @@ func storeToken(token, mode string) (string, error) {
 	defer release()
 	// A lock can trip while the network call is in flight; check again under
 	// the vault lock so storing a token cannot overwrite a lock.
-	if locked, _ := isLocked(); locked {
+	if blocked, _ := tokenSaveBlocker(); blocked {
 		return "", ErrLocked
 	}
 

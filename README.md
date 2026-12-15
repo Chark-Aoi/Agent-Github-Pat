@@ -118,9 +118,11 @@ ghgit <git command> [args...]            run git from the bundled tree
 `token init` defaults to `--mode dpapi`; passphrase mode requires
 `GHTB_PASSPHRASE`. The configuration page also has an optional write-only
 passphrase field: leave it blank for DPAPI, or fill it to open a passphrase
-vault or opt the next save into passphrase mode. The interface is Chinese or
-English; the choice is saved in `prefs.json`, and `GHTB_LANG=zh|en` overrides
-it for one process.
+vault or opt the next save into passphrase mode. Saving with a blank passphrase
+over an old passphrase vault asks first, then rebuilds the vault as DPAPI and
+discards its old token, lock state, and approval settings; the CLI prints the
+same warning. The interface is Chinese or English; the choice is saved in
+`prefs.json`, and `GHTB_LANG=zh|en` overrides it for one process.
 
 Exit codes: 3 refused, 4 no token, 5 remote is not github.com, 6 cloud use not
 released, 7 vault locked.
