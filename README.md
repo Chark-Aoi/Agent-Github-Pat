@@ -40,8 +40,10 @@ is held, the clipboard holds a **fake key** shaped like a fine-grained PAT.
 Pressing Ctrl+Alt+G (or the configured shortcut) injects a one-time approval
 key into the focused input, labelled with the task name. Each pending task gets
 its own key. The shortcut uses Unicode SendInput and does not activate or switch
-the input method. If no editable input is focused, no key is injected and the
-task stays pending; click the input and press the shortcut again.
+the input method. The key is injected as soon as every key of the shortcut is
+down, without waiting for the shortcut to be released. If no editable input is
+focused, no key is injected and the task stays pending; click the input and
+press the shortcut again.
 Chromium/Electron windows are checked with UI Automation when available, so a
 focused button is not mistaken for a text input. The gate allows
 fifteen minutes for the shortcut and another fifteen minutes for `ghgit -k`.
@@ -65,7 +67,8 @@ account with the same scope set when the vault stores a classic PAT.
 Fine-grained PATs and vaults without the recorded account hash accept only the
 stored token. The shortcut is configurable and stored as a hash. While the gate
 waits it installs a temporary low-level keyboard hook and removes it when the
-gate closes; the configuration page captures a new shortcut with a timer sampler.
+gate closes; the configuration page captures a new shortcut with a timer sampler
+and saves it when a key is released.
 
 If the shortcut produces no reaction, check integrity levels. Windows blocks
 input injection from a lower-integrity process to a higher-integrity window,

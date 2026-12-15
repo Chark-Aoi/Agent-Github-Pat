@@ -632,13 +632,13 @@ func onSetHotkey() {
 	}
 	setWindowText(hwndHotkey, L("正在监听…", "Listening..."))
 	pEnableWindow.Call(uintptr(hwndHotkey), 0)
-	setWindowText(hwndHotkeyL, L("请一起按下任意组合键（修饰键可选）。Esc 取消。", "Press any combination (modifiers optional). Esc cancels."))
+	setWindowText(hwndHotkeyL, L("请一起按下组合键，松开任意一个键即保存。Esc 取消。", "Press the combination; releasing any key saves it. Esc cancels."))
 
 	// The capture is driven by the window timer, so this returns immediately and
 	// the page keeps drawing while the keys are pressed.
 	if !beginHotkeyCapture(func(label string) {
 		if label == "" {
-			setWindowText(hwndHotkeyL, L("请一起按下任意组合键（修饰键可选）。Esc 取消。", "Press any combination (modifiers optional). Esc cancels."))
+			setWindowText(hwndHotkeyL, L("请一起按下组合键，松开任意一个键即保存。Esc 取消。", "Press the combination; releasing any key saves it. Esc cancels."))
 			return
 		}
 		setWindowText(hwndHotkeyL, L("已按住：", "Held: ")+label)

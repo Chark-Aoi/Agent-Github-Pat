@@ -13,9 +13,9 @@ import (
 // selftestHotkeyCapture drives the real capture path with synthetic keys.
 //
 // The sandbox has no window station worth the name, so this is the only way to
-// find out whether the hook, the tick and the settle timer actually agree on
-// what a shortcut is. It injects numpad digits one at a time - exactly the
-// ten-finger case the feature exists for - and prints what came back.
+// find out whether the timer tick and the release rule actually agree on what a
+// shortcut is. It injects numpad digits one at a time - exactly the ten-finger
+// case the feature exists for - and prints what came back.
 //
 // The injection is stepped from this loop rather than from a goroutine: when a
 // goroutine raced with the commit, the process returned while it was still
@@ -113,7 +113,9 @@ func selftestHotkeyCapture(digits int) int {
 				holdStart = now
 			}
 		}
-		if holding && !released && time.Since(holdStart) >= 800*time.Millisecond {
+		// Release before the old 500ms settle window would have elapsed: the
+		// capture must save on the key-up now.
+		if holding && !released && time.Since(holdStart) >= 300*time.Millisecond {
 			releaseAll()
 			released = true
 		}

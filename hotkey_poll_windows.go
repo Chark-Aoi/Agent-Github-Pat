@@ -130,24 +130,38 @@ func (c chordState) empty() bool {
 	return len(c.keys) == 0 && !c.ctrl && !c.alt && !c.shift && !c.win
 }
 
-// sameKeys reports whether two samples hold exactly the same set of keys. The
-// scan runs from 1 to 254, so both slices come out sorted and a plain compare is
-// enough.
-func sameKeys(a, b []int) bool {
-	if len(a) != len(b) {
+// chordReleased reports whether a key that was down in before is up in after.
+// Modifiers are grouped, so releasing the left copy while the right copy stays
+// down is not a release of that modifier. This lets the capture commit on the
+// first key-up instead of waiting for a fixed hold.
+func chordReleased(before, after chordState) bool {
+	if before.empty() {
 		return false
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+	if (before.ctrl && !after.ctrl) || (before.alt && !after.alt) ||
+		(before.shift && !after.shift) || (before.win && !after.win) {
+		return true
+	}
+	for _, vk := range before.keys {
+		held := false
+		for _, cur := range after.keys {
+			if cur == vk {
+				held = true
+				break
+			}
+		}
+		if !held {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
-func sameChord(a, b chordState) bool {
-	return a.ctrl == b.ctrl && a.alt == b.alt && a.shift == b.shift &&
-		a.win == b.win && sameKeys(a.keys, b.keys)
+// chordFinished reports whether the captured chord should be saved now: the
+// user has started releasing it. Moving to a superset (pressing another key
+// while the chord is still held) does not finish it.
+func chordFinished(pending, current chordState) bool {
+	return !pending.empty() && (current.empty() || chordReleased(pending, current))
 }
 
 // pollHotkey is the fallback sampler used only if the gate cannot install its
@@ -189,18 +203,12 @@ func pollHotkey(target string, timeout time.Duration) bool {
 const (
 	hotkeyTimerID = 2
 	hotkeyTickMS  = 50
-	// hotkeySettle is how long the same set has to stay down. Ten keys pressed
-	// together never land on the same millisecond, so committing on the first
-	// sample would capture only the first two fingers.
-	hotkeySettle = 500 * time.Millisecond
 )
 
 var (
 	captureActive       bool
 	captureBaselineKeys [256]bool
 	capturePending      chordState
-	captureTicks        int
-	captureChangedAt    time.Time
 	captureLast         string
 	captureOnLabel      func(string)
 	captureOnDone       func(combo, label string, ok bool)
@@ -216,8 +224,6 @@ func beginHotkeyCapture(onLabel func(string), onDone func(combo, label string, o
 		captureBaselineKeys[vk] = keyDown(vk)
 	}
 	capturePending = chordState{}
-	captureTicks = 0
-	captureChangedAt = time.Now()
 	captureLast = ""
 	captureOnLabel = onLabel
 	captureOnDone = onDone
@@ -241,7 +247,8 @@ func endHotkeyCapture() {
 }
 
 // tickHotkeyCapture is called from the window's timer. It reports what is held
-// and commits the set once it has stopped changing.
+// and, as soon as a key goes up, commits the last complete chord. There is no
+// hold duration to satisfy.
 func tickHotkeyCapture() {
 	if !captureActive {
 		return
@@ -252,17 +259,13 @@ func tickHotkeyCapture() {
 	}
 
 	c := readChordIgnoring(&captureBaselineKeys)
-
-	if captureOnLabel != nil && !c.empty() {
-		if label := c.label(); label != captureLast {
-			captureLast = label
-			captureOnLabel(label)
-		}
+	if chordFinished(capturePending, c) {
+		finishHotkeyCapture(capturePending.combo(), capturePending.label(), true)
+		return
 	}
 
 	if c.empty() {
 		capturePending = chordState{}
-		captureTicks = 0
 		if captureLast != "" && captureOnLabel != nil {
 			captureLast = ""
 			captureOnLabel("")
@@ -270,21 +273,13 @@ func tickHotkeyCapture() {
 		return
 	}
 
-	if sameChord(c, capturePending) {
-		captureTicks++
-	} else {
-		capturePending = c
-		captureTicks = 0
-		captureChangedAt = time.Now()
+	if captureOnLabel != nil {
+		if label := c.label(); label != captureLast {
+			captureLast = label
+			captureOnLabel(label)
+		}
 	}
-
-	// Settle on elapsed time rather than on a count of timer ticks. WM_TIMER is
-	// coalesced and skipped while the queue is busy, so counting ticks made the
-	// commit depend on how many messages happened to go by; the wall clock does
-	// not care.
-	if captureTicks >= 10 || time.Since(captureChangedAt) >= hotkeySettle {
-		finishHotkeyCapture(c.combo(), c.label(), true)
-	}
+	capturePending = c
 }
 
 func finishHotkeyCapture(combo, label string, ok bool) {

@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"syscall"
-	"time"
 	"unicode/utf16"
 	"unsafe"
 )
@@ -164,36 +163,6 @@ func approvalInputTarget() (pid, tid uint32, ok bool) {
 		}
 	}
 	return 0, 0, false
-}
-
-// waitForApprovalChordRelease waits until every key that was down when the
-// shortcut fired has come up. A modifier still held would turn the injected
-// letters into accelerators, and a held key can repeat into the input beside
-// the approval text. Keys pressed after this point are not waited for.
-func waitForApprovalChordRelease(timeout time.Duration) bool {
-	var held [256]bool
-	for vk := 1; vk < 256; vk++ {
-		if !isMouseButton(vk) && keyDown(vk) {
-			held[vk] = true
-		}
-	}
-	deadline := time.Now().Add(timeout)
-	for {
-		stillDown := false
-		for vk := 1; vk < 256; vk++ {
-			if held[vk] && keyDown(vk) {
-				stillDown = true
-				break
-			}
-		}
-		if !stillDown {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
 }
 
 // sendApprovalUnicode types text as Unicode keyboard input. SendInput uses the

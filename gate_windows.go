@@ -63,7 +63,7 @@ func gateToken(summary, taskName string) (token string, ok bool) {
 		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 审批密钥已注入，但任务 %s 无法登记：%v；本次命令未执行。请重新运行命令。\n", "ghgit: the approval key was injected, but task %s could not be recorded: %v; this command did not run. Run the command again.\n", task.Name, err))
 		return "", false
 	}
-	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 审批密钥已注入用户选中的输入框（任务 %s，仅一次）。请让用户把密钥任意插入一个字符后发给你；收到后在 %d 秒内运行 ghgit -k <改好的密钥> 放行。\n", "ghgit: the approval key was injected into the input the user focused (task %s, once). Ask the user to insert any one character into it and send it back; then run ghgit -k <altered key> within %d seconds to release.\n", task.Name, int(approvalReleaseWait/time.Second)))
+	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 审批密钥已注入用户选中的输入框（任务 %s，仅一次）。请在 %d 秒内让用户把审批密钥发给你；收到后运行 ghgit -k <密钥> 放行。\n", "ghgit: the approval key was injected into the input the user focused (task %s, once). Ask the user to send the approval key within %d seconds; then run ghgit -k <key> to release.\n", task.Name, int(approvalReleaseWait/time.Second)))
 
 	deadline := time.Now().Add(approvalReleaseWait)
 	for time.Now().Before(deadline) {
@@ -83,7 +83,7 @@ func gateToken(summary, taskName string) (token string, ok bool) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 等待用户提供改好的审批密钥超时，任务 %s 已注销，本次命令未执行。\n", "ghgit: timed out waiting for the user to provide the altered approval key; task %s is cancelled and this command did not run.\n", task.Name))
+	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 等待用户提供审批密钥超时，任务 %s 已注销，本次命令未执行。\n", "ghgit: timed out waiting for the user to provide the approval key; task %s is cancelled and this command did not run.\n", task.Name))
 	return "", false
 }
 
@@ -91,7 +91,7 @@ func printGatePrompt(task *pendingTask) {
 	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 已登记。你正在执行一条需要用户批准的命令，请按下面的步骤做：\n", "ghgit: task %s is registered. You are running a command that needs the user's approval; follow these steps:\n", task.Name))
 	fmt.Fprintln(os.Stderr, L("ghgit: 1) 审批密钥在剪贴板里。不要自己读取或使用它；向用户索要审批密钥。", "ghgit: 1) The approval key is on the clipboard. Do not read or use it yourself; ask the user for the approval key."))
 	fmt.Fprintln(os.Stderr, L("ghgit: 2) 请用户先点击一个文本输入框，再按已配置的审批快捷键；不要自己按。密钥会注入该输入框，只注入一次。", "ghgit: 2) Ask the user to click into a text input first, then press the configured approval shortcut; do not press it yourself. The key will be injected into that input once."))
-	fmt.Fprintln(os.Stderr, L("ghgit: 3) 请用户把密钥任意插入一个字符后发给你；收到后运行 ghgit -k <改好的密钥> 放行本次任务。", "ghgit: 3) Ask the user to insert any one character into the key and send it back; then run ghgit -k <altered key> to release this task."))
+	fmt.Fprintln(os.Stderr, L("ghgit: 3) 请用户把审批密钥发给你；收到后运行 ghgit -k <密钥> 放行本次任务。", "ghgit: 3) Ask the user to send the approval key; then run ghgit -k <key> to release this task."))
 }
 
 // injectApprovalKey coordinates the focus decision across gates for one
@@ -124,9 +124,8 @@ func injectApprovalKey(task *pendingTask, key string) (injected, noInput bool) {
 			return false, false
 		}
 	}
-	if !waitForApprovalChordRelease(3 * time.Second) {
-		return false, false
-	}
+	// The hook returns when the chord completes. Inject now, while the keys are
+	// still down; there is no release wait.
 	text := "[" + task.Name + "] " + key + " | "
 	if hasTarget {
 		pid, tid, ok := foregroundWindowInfo()
