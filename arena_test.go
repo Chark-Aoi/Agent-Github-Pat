@@ -28,15 +28,18 @@ func TestArenaAutoSeedsADisposableVault(t *testing.T) {
 	if v.Mode != "dpapi" {
 		t.Fatalf("arena vault mode = %q, want dpapi", v.Mode)
 	}
-	if v.Meta.Alias != "arena" {
+	if v.Meta.Alias != "RealUserToken" {
 		t.Fatalf("arena vault alias = %q", v.Meta.Alias)
 	}
 	p, err := openPayload(v, "")
 	if err != nil {
 		t.Fatalf("open arena vault: %v", err)
 	}
-	if p.Token != arenaToken {
+	if p.Token != RealUserToken {
 		t.Fatalf("arena token = %q, want the built-in stand-in", p.Token)
+	}
+	if p.Login != "RealUserToken" {
+		t.Fatalf("arena login = %q", p.Login)
 	}
 	if p.HotkeyHash != defaultHotkeyHash() {
 		t.Fatal("arena vault did not get the default shortcut hash")
@@ -44,7 +47,7 @@ func TestArenaAutoSeedsADisposableVault(t *testing.T) {
 	if got := hotkeyHash(); got != defaultHotkeyHash() {
 		t.Fatalf("hotkeyHash = %q, want the default", got)
 	}
-	if tok, err := currentToken(); err != nil || tok != arenaToken {
+	if tok, err := currentToken(); err != nil || tok != RealUserToken {
 		t.Fatalf("currentToken = %q, %v", tok, err)
 	}
 }
@@ -100,7 +103,7 @@ func TestArenaLockReleasesWithoutTheToken(t *testing.T) {
 	if locked, reason := isLocked(); locked {
 		t.Fatalf("arena lock survived the next launch: %s", reason)
 	}
-	if tok, err := currentToken(); err != nil || tok != arenaToken {
+	if tok, err := currentToken(); err != nil || tok != RealUserToken {
 		t.Fatalf("currentToken after auto-unlock = %q, %v", tok, err)
 	}
 }

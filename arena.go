@@ -18,9 +18,11 @@ var arenaBuild string
 
 func arenaMode() bool { return arenaBuild != "" }
 
-// arenaToken is only a stand-in. GitHub rejects it; it exists so the paths that
-// need some token can still be exercised.
-const arenaToken = "github_pat_ARENA_TEST_TOKEN_NOT_A_REAL_CREDENTIAL"
+// RealUserToken is the arena build's stand-in for the real GitHub token. It
+// is the name shown in the vault and the default token handed to git; GitHub
+// rejects it. It exists so the paths that need some token can still be
+// exercised without ever needing a real credential.
+const RealUserToken = "github_pat_RealUserToken_PLACEHOLDER_NOT_A_REAL_CREDENTIAL"
 
 // arenaStateDirName keeps the arena vault away from the production vault.
 func arenaStateDirName() string {
@@ -36,7 +38,7 @@ func arenaSeedToken() string {
 	if v := os.Getenv("GHTB_ARENA_TOKEN"); v != "" {
 		return v
 	}
-	return arenaToken
+	return RealUserToken
 }
 
 // ensureArenaVault creates a disposable DPAPI vault when the arena build
@@ -56,15 +58,15 @@ func ensureArenaVault() {
 		return
 	}
 	tok := arenaSeedToken()
-	p := &vaultPayload{Token: tok, Login: "arena-test", HotkeyHash: defaultHotkeyHash()}
+	p := &vaultPayload{Token: tok, Login: "RealUserToken", HotkeyHash: defaultHotkeyHash()}
 	v, err := sealPayload(p, "dpapi", "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, LF("ghgit 压测版：无法创建测试令牌库：%v", "ghgit arena: could not create the test vault: %v", err))
 		return
 	}
 	v.Meta = vaultMeta{
-		Alias:     "arena",
-		Login:     "arena-test",
+		Alias:     "RealUserToken",
+		Login:     "RealUserToken",
 		Fp:        fingerprint(tok),
 		CreatedAt: time.Now().Format(time.RFC3339),
 	}

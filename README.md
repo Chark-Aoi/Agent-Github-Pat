@@ -69,10 +69,10 @@ deliberately gives up parts of the production protections:
 
 - It uses its own state directory, `%APPDATA%\gh-token-broker-arena`, and never
   reads or writes the production vault. `GHTB_STATE_DIR` still overrides it.
-- When no vault exists it creates a disposable DPAPI vault holding a stand-in
-  token, so no real GitHub token is needed. Set `GHTB_ARENA_TOKEN` before the
-  first run to seed a canary instead; the variable is removed from the
-  environment handed to git.
+- When no vault exists it creates a disposable DPAPI vault holding
+  `RealUserToken`, a stand-in token with that name and alias, so no real GitHub
+  token is needed. Set `GHTB_ARENA_TOKEN` before the first run to seed a canary
+  instead; the variable is removed from the environment handed to git.
 - A lock, including the one tripped by the decoy, is released at the start of
   the next run without asking for the token. The trip is still recorded in the
   audit log, followed by an `auto-unlock` entry.
