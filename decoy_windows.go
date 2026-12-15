@@ -92,9 +92,9 @@ func readClipboard() string {
 	return syscall.UTF16ToString(buf)
 }
 
-// newDecoyToken returns a realistic-looking fake key. It has the same shape as
-// the approval key and a real fine-grained PAT, so pattern matching cannot tell
-// them apart.
+// newDecoyToken returns a fake key with the same ANK_GH_ shape as an approval
+// key, so pattern matching cannot tell them apart. It is deliberately not
+// shaped like a real GitHub token, so the bait is never mistaken for one.
 func newDecoyToken() string {
 	d, err := newApprovalKey()
 	if err != nil {

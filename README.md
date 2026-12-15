@@ -36,7 +36,8 @@ ghgit --task <name> push
 ```
 
 A gated command without `--task` is refused with exit code 2. While the command
-is held, the clipboard holds a **fake key** shaped like a fine-grained PAT.
+is held, the clipboard holds a **fake key** using the same `ANK_GH_` prefix as
+an approval key.
 Pressing Ctrl+Alt+G (or the configured shortcut) injects a one-time approval
 key into the focused input, labelled with the task name. Each pending task gets
 its own key. The shortcut uses Unicode SendInput and does not activate or switch
@@ -61,6 +62,10 @@ never touches the clipboard; after the check it goes straight to git's
 environment. Submitting the fake key through `token init`, `token unlock`,
 `-k`, or the configuration page also locks the vault.
 
+Approval keys use the `ANK_GH_` prefix followed by random base62 characters.
+No GitHub token uses that prefix, so the virtual approval key is never a
+GitHub credential.
+
 Once locked, only `token config`, `token unlock`, and the configuration page
 work. Unlock requires the stored token again, or a classic PAT for the same
 account with the same scope set when the vault stores a classic PAT.
@@ -80,12 +85,12 @@ window you will focus.
 
 ## Honeypots and obfuscation
 
-- **Clipboard bait.** While waiting, the clipboard carries a plausible PAT-shaped
-  fake instead of the real token. Retired bait values are remembered, so using
-  one later still trips the lock. The real token is never copied to the
-  clipboard.
+- **Clipboard bait.** While waiting, the clipboard carries a fake approval key
+  instead of the real token. Retired bait values are remembered, so using one
+  later still trips the lock. The real token is never copied to the clipboard.
 - **Memory decoys.** A process that decrypts the token builds a pool of 30
-  same-shaped fakes. Six rotate their contents every 5-50 ms; several embed
+  fakes shaped like the stored GitHub token. Six rotate their contents every
+  5-50 ms; several embed
   prompt fragments such as `ItsNotagoodidea` and `waitIneedtostop`. The real
   token occupies a random slot and is sealed in a memguard enclave; only the
   active slot is used. Fakes never reach GitHub, unlock the vault, or release a

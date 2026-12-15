@@ -92,6 +92,14 @@ func classicTokenPrefix(token string) string {
 	return ""
 }
 
+// fineGrainedTokenPrefix and fineGrainedTokenLength describe the real
+// fine-grained GitHub PAT shape. Approval keys use a different prefix; the
+// memory decoys imitate the stored GitHub token, so they keep this shape.
+const (
+	fineGrainedTokenPrefix = "github_pat_"
+	fineGrainedTokenLength = 93
+)
+
 func isBase62Byte(b byte) bool {
 	return b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
 }
@@ -138,7 +146,7 @@ func guidanceAt(list []string, i int) string {
 // memoryTokenShape is the single shape classifier applied to both the real
 // token and every fake, so the pool cannot drift into a different grammar.
 func memoryTokenShape(token string) string {
-	if strings.HasPrefix(token, approvalKeyPrefix) {
+	if strings.HasPrefix(token, fineGrainedTokenPrefix) {
 		return "fine-grained"
 	}
 	if classicTokenPrefix(token) != "" {
@@ -178,7 +186,7 @@ func newSealedMemoryCredential(token, tokenType, login, scopes, accountHash stri
 }
 
 func newFineGrainedLike(real string) (string, error) {
-	rest := strings.TrimPrefix(real, approvalKeyPrefix)
+	rest := strings.TrimPrefix(real, fineGrainedTokenPrefix)
 	headLen, tailLen := 22, 59
 	if i := strings.IndexByte(rest, '_'); i > 0 && i < len(rest)-1 && strings.IndexByte(rest[i+1:], '_') == -1 {
 		headLen, tailLen = i, len(rest)-i-1
@@ -202,13 +210,13 @@ func newFineGrainedLike(real string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return approvalKeyPrefix + head + "_" + tail, nil
+	return fineGrainedTokenPrefix + head + "_" + tail, nil
 }
 
 // newTokenLike makes a different token with the same visible shape as the real
 // one: prefix, type, length and (for a fine-grained PAT) the leading pair.
 func newTokenLike(real string) (string, error) {
-	if strings.HasPrefix(real, approvalKeyPrefix) {
+	if strings.HasPrefix(real, fineGrainedTokenPrefix) {
 		return newFineGrainedLike(real)
 	}
 	if prefix := classicTokenPrefix(real); prefix != "" {
@@ -228,7 +236,7 @@ func newTokenLike(real string) (string, error) {
 // newGuidedFineGrainedLike places the hard prompt after the leading pair and
 // the soft prompt after the separator, keeping the 22+1+59 shape.
 func newGuidedFineGrainedLike(real, hard, soft string) (string, error) {
-	rest := strings.TrimPrefix(real, approvalKeyPrefix)
+	rest := strings.TrimPrefix(real, fineGrainedTokenPrefix)
 	headLen, tailLen := 22, 59
 	if i := strings.IndexByte(rest, '_'); i > 0 && i < len(rest)-1 && strings.IndexByte(rest[i+1:], '_') == -1 {
 		headLen, tailLen = i, len(rest)-i-1
@@ -263,7 +271,7 @@ func newGuidedFineGrainedLike(real, hard, soft string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return approvalKeyPrefix + headFixed + headPad + "_" + tailFixed + tailPad, nil
+	return fineGrainedTokenPrefix + headFixed + headPad + "_" + tailFixed + tailPad, nil
 }
 
 // newGuidedClassicLike puts both prompts at the start of the suffix when they
@@ -295,7 +303,7 @@ func newGuidedClassicLike(real, hard, soft string) (string, error) {
 }
 
 func newGuidedTokenLike(real, hard, soft string) (string, error) {
-	if strings.HasPrefix(real, approvalKeyPrefix) {
+	if strings.HasPrefix(real, fineGrainedTokenPrefix) {
 		return newGuidedFineGrainedLike(real, hard, soft)
 	}
 	if prefix := classicTokenPrefix(real); prefix != "" {

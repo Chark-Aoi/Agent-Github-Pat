@@ -63,7 +63,8 @@ func redactArgs(args []string) []string {
 		if strings.HasPrefix(lower, "http.extraheader=") ||
 			strings.HasPrefix(lower, "authorization:") ||
 			strings.Contains(lower, "ghp_") ||
-			strings.Contains(lower, "github_pat_") {
+			strings.Contains(lower, "github_pat_") ||
+			strings.Contains(lower, "ank_gh_") {
 			out = append(out, "<redacted>")
 			continue
 		}

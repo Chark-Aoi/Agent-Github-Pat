@@ -72,7 +72,7 @@ func TestMemoryPoolHoldsRealAndShapeMatchedFakes(t *testing.T) {
 
 func TestMemoryPoolMimicsFineGrainedShape(t *testing.T) {
 	memoryPoolCleanup(t)
-	real := approvalKeyPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
+	real := fineGrainedTokenPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
 	p := &vaultPayload{Token: real, Login: "alice", TokenType: "fine-grained"}
 	installMemoryTokenPool(&vaultFile{Meta: vaultMeta{Scopes: "repo"}}, p)
 
@@ -88,10 +88,10 @@ func TestMemoryPoolMimicsFineGrainedShape(t *testing.T) {
 		if i != activeIndex && token == real {
 			t.Fatal("the real token appears outside the active slot")
 		}
-		if len(token) != approvalKeyLength || !strings.HasPrefix(token, approvalKeyPrefix) {
+		if len(token) != fineGrainedTokenLength || !strings.HasPrefix(token, fineGrainedTokenPrefix) {
 			t.Fatalf("candidate %d is not fine-grained shaped: len=%d", i, len(token))
 		}
-		rest := strings.TrimPrefix(token, approvalKeyPrefix)
+		rest := strings.TrimPrefix(token, fineGrainedTokenPrefix)
 		if strings.Count(rest, "_") != 1 {
 			t.Fatalf("candidate %d has malformed fine-grained separators", i)
 		}
@@ -295,7 +295,7 @@ func TestMemoryGuidancePhrasesFitFakeTokenShape(t *testing.T) {
 
 func TestMemoryPoolFineGrainedFakesMixGuidanceAndRandom(t *testing.T) {
 	memoryPoolCleanup(t)
-	real := approvalKeyPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
+	real := fineGrainedTokenPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
 	installMemoryTokenPool(&vaultFile{Meta: vaultMeta{Scopes: "repo"}}, &vaultPayload{Token: real, Login: "alice", TokenType: "fine-grained"})
 	_, activeIndex, credentials := memoryPoolSnapshot()
 	hardSeen := map[string]bool{}
@@ -308,10 +308,10 @@ func TestMemoryPoolFineGrainedFakesMixGuidanceAndRandom(t *testing.T) {
 		}
 		token := credentials[i].value()
 		fakes = append(fakes, token)
-		if len(token) != approvalKeyLength || !strings.HasPrefix(token, approvalKeyPrefix) {
+		if len(token) != fineGrainedTokenLength || !strings.HasPrefix(token, fineGrainedTokenPrefix) {
 			t.Fatalf("candidate %d lost its shape: %q", i, token)
 		}
-		rest := strings.TrimPrefix(token, approvalKeyPrefix)
+		rest := strings.TrimPrefix(token, fineGrainedTokenPrefix)
 		head, tail, ok := strings.Cut(rest, "_")
 		if !ok || len(head) != 22 || len(tail) != 59 || !strings.HasPrefix(head, "11") || strings.Count(rest, "_") != 1 {
 			t.Fatalf("candidate %d has malformed fine-grained shape: %q", i, token)

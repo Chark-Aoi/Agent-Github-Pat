@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func assertRealisticApprovalKey(t *testing.T, key string) {
+func assertApprovalKeyShape(t *testing.T, key string) {
 	t.Helper()
 	if !strings.HasPrefix(key, approvalKeyPrefix) {
 		t.Fatalf("key does not start with %q: %q", approvalKeyPrefix, key)
@@ -14,31 +14,51 @@ func assertRealisticApprovalKey(t *testing.T, key string) {
 	if got := len([]rune(key)); got != approvalKeyLength {
 		t.Fatalf("key has %d runes, want %d: %q", got, approvalKeyLength, key)
 	}
-	rest := strings.TrimPrefix(key, approvalKeyPrefix)
-	parts := strings.SplitN(rest, "_", 2)
-	if len(parts) != 2 {
-		t.Fatalf("key lacks the PAT underscore: %q", key)
-	}
-	if len([]rune(parts[0])) != 22 || !strings.HasPrefix(parts[0], "11") {
-		t.Fatalf("key head does not look like a fine-grained PAT: %q", parts[0])
-	}
-	if len([]rune(parts[1])) != 59 {
-		t.Fatalf("key tail has %d runes, want 59", len([]rune(parts[1])))
+	body := strings.TrimPrefix(key, approvalKeyPrefix)
+	for i := 0; i < len(body); i++ {
+		if !isBase62Byte(body[i]) {
+			t.Fatalf("approval key body has %q at byte %d: %q", body[i], i, key)
+		}
 	}
 }
 
-func TestNewApprovalKeyLooksRealistic(t *testing.T) {
+func TestNewApprovalKeyUsesANKPrefix(t *testing.T) {
 	seen := make(map[string]bool)
 	for i := 0; i < 32; i++ {
 		key, err := newApprovalKey()
 		if err != nil {
 			t.Fatalf("newApprovalKey: %v", err)
 		}
-		assertRealisticApprovalKey(t, key)
+		assertApprovalKeyShape(t, key)
 		if seen[key] {
 			t.Fatalf("newApprovalKey repeated itself: %q", key)
 		}
 		seen[key] = true
+	}
+}
+
+func assertFineGrainedTokenShape(t *testing.T, token string) {
+	t.Helper()
+	if !strings.HasPrefix(token, fineGrainedTokenPrefix) {
+		t.Fatalf("token does not start with %q: %q", fineGrainedTokenPrefix, token)
+	}
+	if got := len([]rune(token)); got != fineGrainedTokenLength {
+		t.Fatalf("token has %d runes, want %d: %q", got, fineGrainedTokenLength, token)
+	}
+	rest := strings.TrimPrefix(token, fineGrainedTokenPrefix)
+	parts := strings.SplitN(rest, "_", 2)
+	if len(parts) != 2 || len(parts[0]) != 22 || len(parts[1]) != 59 || !strings.HasPrefix(parts[0], "11") {
+		t.Fatalf("token lost the fine-grained PAT shape: %q", token)
+	}
+}
+
+func TestFineGrainedStandInKeepsPATShape(t *testing.T) {
+	for i := 0; i < 32; i++ {
+		token, err := newFineGrainedToken()
+		if err != nil {
+			t.Fatalf("newFineGrainedToken: %v", err)
+		}
+		assertFineGrainedTokenShape(t, token)
 	}
 }
 

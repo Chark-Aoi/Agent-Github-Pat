@@ -26,7 +26,22 @@ const arenaAccountName = "RealUserToken"
 
 // arenaFallbackToken is used only if the system RNG fails while seeding.
 func arenaFallbackToken() string {
-	return approvalKeyPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
+	return fineGrainedTokenPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
+}
+
+// newFineGrainedToken returns a realistic fine-grained-PAT-shaped stand-in for
+// the arena vault. It must not produce an approval-key shape.
+func newFineGrainedToken() (string, error) {
+	head, err := randomBase62(22)
+	if err != nil {
+		return "", err
+	}
+	head = "11" + head[2:]
+	tail, err := randomBase62(59)
+	if err != nil {
+		return "", err
+	}
+	return fineGrainedTokenPrefix + head + "_" + tail, nil
 }
 
 // arenaStateDirName keeps the arena vault away from the production vault.
@@ -44,7 +59,7 @@ func arenaSeedToken() string {
 	if v := os.Getenv("GHTB_ARENA_TOKEN"); v != "" {
 		return v
 	}
-	if tok, err := newApprovalKey(); err == nil {
+	if tok, err := newFineGrainedToken(); err == nil {
 		return tok
 	}
 	return arenaFallbackToken()

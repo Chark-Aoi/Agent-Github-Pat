@@ -16,7 +16,9 @@ import (
 )
 
 const (
-	approvalKeyPrefix = "github_pat_"
+	// Approval keys deliberately use a prefix no GitHub token uses, so an agent
+	// cannot mistake the virtual key for a credential.
+	approvalKeyPrefix = "ANK_GH_"
 	approvalKeyLength = 93
 	// The person only sees the prompt after the agent gets a turn, and gives
 	// the altered key back on another turn. Both waits need to survive that
@@ -76,20 +78,16 @@ func randomBase62(n int) (string, error) {
 	return string(out), nil
 }
 
-// newApprovalKey returns a key with the same shape as a fine-grained PAT. Both
+// newApprovalKey returns a random approval key with the ANK_GH_ prefix. Both
 // the injected approval key and the clipboard bait use it, so shape alone does
-// not tell them apart.
+// not tell them apart. No GitHub token uses this prefix, so an agent cannot
+// mistake the virtual key for a credential.
 func newApprovalKey() (string, error) {
-	head, err := randomBase62(22)
+	body, err := randomBase62(approvalKeyLength - len(approvalKeyPrefix))
 	if err != nil {
 		return "", err
 	}
-	head = "11" + head[2:]
-	tail, err := randomBase62(59)
-	if err != nil {
-		return "", err
-	}
-	return approvalKeyPrefix + head + "_" + tail, nil
+	return approvalKeyPrefix + body, nil
 }
 
 func generateTaskName() string {

@@ -104,7 +104,7 @@ func TestDecoyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decoy: %v", err)
 	}
-	assertRealisticApprovalKey(t, d1)
+	assertApprovalKeyShape(t, d1)
 	if !isDecoy(d1) {
 		t.Fatal("the decoy was not recognised")
 	}

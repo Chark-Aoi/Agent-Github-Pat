@@ -35,7 +35,7 @@ func TestArenaAutoSeedsADisposableVault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open arena vault: %v", err)
 	}
-	assertRealisticApprovalKey(t, p.Token)
+	assertFineGrainedTokenShape(t, p.Token)
 	if p.Login != arenaAccountName {
 		t.Fatalf("arena login = %q, want %q", p.Login, arenaAccountName)
 	}
@@ -93,7 +93,7 @@ func TestArenaLockReleasesWithoutTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("currentToken before lock: %v", err)
 	}
-	assertRealisticApprovalKey(t, before)
+	assertFineGrainedTokenShape(t, before)
 	if err := lockVault("test lock"); err != nil {
 		t.Fatalf("lockVault: %v", err)
 	}

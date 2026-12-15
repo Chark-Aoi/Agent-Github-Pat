@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-const wrapperVersion = "0.3.0"
+// wrapperVersion is the release version embedded in ghgit.
+const wrapperVersion = "0.3.1"
 
 // approvalSummary is the text shown in the dialog. It names the operation in
 // plain words, because the person clicking may not read git argv fluently.
