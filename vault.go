@@ -26,6 +26,29 @@ const (
 	tokenAADString = "gh-token-broker/token/v1"
 )
 
+// passphraseRequiredError separates "no passphrase was supplied" from a
+// damaged vault. The GUI uses it to ask for the passphrase instead of failing
+// closed with the out-of-bounds message.
+type passphraseRequiredError struct{}
+
+func (passphraseRequiredError) Error() string {
+	return L("口令模式需要口令", "passphrase mode needs a passphrase")
+}
+
+var ErrPassphraseRequired = passphraseRequiredError{}
+
+func needsPassphrase(err error) bool { return errors.Is(err, ErrPassphraseRequired) }
+
+// wrongPassphraseError marks a passphrase that could not open the vault. It is
+// retryable: the GUI keeps the passphrase field available and asks again.
+type wrongPassphraseError struct{}
+
+func (wrongPassphraseError) Error() string { return L("口令错误", "wrong passphrase") }
+
+var ErrWrongPassphrase = wrongPassphraseError{}
+
+func isWrongPassphrase(err error) bool { return errors.Is(err, ErrWrongPassphrase) }
+
 // vaultPayload is what actually gets encrypted.
 //
 // The lock lives in here on purpose: if it were a plain field in vault.json an
@@ -194,7 +217,7 @@ func sealPayload(p *vaultPayload, mode, passphrase string) (*vaultFile, error) {
 		return v, nil
 	case "passphrase":
 		if strings.TrimSpace(passphrase) == "" {
-			return nil, errors.New(L("口令模式需要口令", "passphrase mode needs a passphrase"))
+			return nil, ErrPassphraseRequired
 		}
 		salt := make([]byte, saltLen)
 		if _, err := rand.Read(salt); err != nil {
@@ -262,7 +285,7 @@ func sealState(v *vaultFile, p *vaultPayload, passphrase string) (*vaultFile, er
 		return nv, nil
 	case "passphrase":
 		if strings.TrimSpace(passphrase) == "" {
-			return nil, errors.New(L("口令模式需要口令", "passphrase mode needs a passphrase"))
+			return nil, ErrPassphraseRequired
 		}
 		salt, err := base64.StdEncoding.DecodeString(v.Salt)
 		if err != nil {
@@ -407,6 +430,9 @@ func openTokenBlock(v *vaultFile, passphrase string) (string, error) {
 }
 
 func openPassphraseBlock(salt, nonce, ct []byte, passphrase, aad string) ([]byte, error) {
+	if strings.TrimSpace(passphrase) == "" {
+		return nil, ErrPassphraseRequired
+	}
 	key, err := pbkdf2.Key(sha256.New, passphrase, salt, kdfIter, 32)
 	if err != nil {
 		return nil, err
@@ -421,7 +447,7 @@ func openPassphraseBlock(salt, nonce, ct []byte, passphrase, aad string) ([]byte
 	}
 	raw, err := gcm.Open(nil, nonce, ct, []byte(aad))
 	if err != nil {
-		return nil, errors.New(L("口令错误", "wrong passphrase"))
+		return nil, ErrWrongPassphrase
 	}
 	return raw, nil
 }

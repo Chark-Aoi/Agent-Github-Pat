@@ -89,7 +89,7 @@ func windowDPI(hwnd syscall.Handle) int32 {
 
 func scaledWindowSize() (int32, int32) {
 	dpi := systemDPI()
-	return scaleForDPI(580, dpi), scaleForDPI(370, dpi)
+	return scaleForDPI(580, dpi), scaleForDPI(430, dpi)
 }
 
 // childInsideClient reports whether every control lies inside the client area

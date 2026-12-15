@@ -207,8 +207,8 @@ func storeToken(token, mode string) (string, error) {
 	pass := ""
 	if mode == "passphrase" {
 		pass = os.Getenv("GHTB_PASSPHRASE")
-		if pass == "" {
-			return "", fmt.Errorf("%s", L("口令模式需要设置环境变量 GHTB_PASSPHRASE", "set GHTB_PASSPHRASE for passphrase mode"))
+		if strings.TrimSpace(pass) == "" {
+			return "", fmt.Errorf("%s", L("口令模式需要口令：请在配置页输入口令，或在命令行设置 GHTB_PASSPHRASE", "passphrase mode needs a passphrase: enter it on the configuration page, or set GHTB_PASSPHRASE for the command line"))
 		}
 	}
 

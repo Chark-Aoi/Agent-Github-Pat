@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -35,6 +36,7 @@ const (
 	idForget = 1004
 	idHotkey = 1005
 	idLang   = 1006
+	idOpen   = 1007
 )
 
 var (
@@ -134,21 +136,24 @@ type msgW struct {
 }
 
 var (
-	mainHwnd       syscall.Handle
-	hwndStatus     syscall.Handle
-	hwndToken      syscall.Handle
-	hwndSave       syscall.Handle
-	hwndUnlock     syscall.Handle
-	hwndLock       syscall.Handle
-	hwndForget     syscall.Handle
-	hwndHotkey     syscall.Handle
-	hwndHotkeyL    syscall.Handle
-	hwndTokenLabel syscall.Handle
-	hwndHint       syscall.Handle
-	hwndLang       syscall.Handle
-	hwndLangLabel  syscall.Handle
-	currentDPI     int32 = 96
-	windowProcs    uintptr
+	mainHwnd            syscall.Handle
+	hwndStatus          syscall.Handle
+	hwndPassphraseLabel syscall.Handle
+	hwndPassphrase      syscall.Handle
+	hwndOpen            syscall.Handle
+	hwndToken           syscall.Handle
+	hwndSave            syscall.Handle
+	hwndUnlock          syscall.Handle
+	hwndLock            syscall.Handle
+	hwndForget          syscall.Handle
+	hwndHotkey          syscall.Handle
+	hwndHotkeyL         syscall.Handle
+	hwndTokenLabel      syscall.Handle
+	hwndHint            syscall.Handle
+	hwndLang            syscall.Handle
+	hwndLangLabel       syscall.Handle
+	currentDPI          int32 = 96
+	windowProcs         uintptr
 )
 
 func utf16Ptr(s string) *uint16 {
@@ -195,29 +200,49 @@ func createChild(class, text string, style uint32, x, y, w, h int32, id int) sys
 }
 
 func refreshStatus() {
-	// The shortcut line does not depend on the vault existing, so it is set
-	// before the early return - otherwise a fresh install shows a blank row.
-	setWindowText(hwndHotkeyL, LF("审批快捷键：哈希 %s", "Approval shortcut: hash %s", shortHash(hotkeyHash())))
+	// The shortcut line falls back to the default while the vault cannot be
+	// opened, so a fresh install or a missing passphrase still shows a row.
+	setWindowText(hwndHotkeyL, LF("审批快捷键：哈希 %s", "Approval shortcut: hash %s", shortHash(defaultHotkeyHash())))
 
 	v, p, err := loadPayloadMetadata()
 	if err != nil {
-		if os.IsNotExist(err) {
+		// The vault exists or the production default is passphrase, so the
+		// passphrase field stays usable and Open vault retries after an edit.
+		pEnableWindow.Call(uintptr(hwndOpen), 1)
+		switch {
+		case os.IsNotExist(err):
 			setWindowText(hwndStatus, L("尚未保存令牌。", "No token stored."))
 			pEnableWindow.Call(uintptr(hwndSave), 1)
 			pEnableWindow.Call(uintptr(hwndLock), 0)
 			pEnableWindow.Call(uintptr(hwndUnlock), 0)
 			pEnableWindow.Call(uintptr(hwndForget), 0)
 			pEnableWindow.Call(uintptr(hwndHotkey), 1)
-		} else if isDPAPIDisabled(err) {
+		case isDPAPIDisabled(err):
 			// Production no longer opens DPAPI vaults, but it still lets the
 			// owner replace one with a passphrase vault by saving the token.
-			setWindowText(hwndStatus, L("旧 DPAPI 令牌库已停用；请设置 GHTB_PASSPHRASE 并保存令牌以迁移到口令模式。", "Legacy DPAPI vaults are no longer accepted; set GHTB_PASSPHRASE and save the token to migrate to passphrase mode."))
+			setWindowText(hwndStatus, L("旧 DPAPI 令牌库已停用；请输入口令并保存令牌以迁移到口令模式。", "Legacy DPAPI vaults are no longer accepted; enter a passphrase and save the token to migrate to passphrase mode."))
 			pEnableWindow.Call(uintptr(hwndSave), 1)
 			pEnableWindow.Call(uintptr(hwndLock), 0)
 			pEnableWindow.Call(uintptr(hwndUnlock), 0)
 			pEnableWindow.Call(uintptr(hwndForget), 1)
 			pEnableWindow.Call(uintptr(hwndHotkey), 0)
-		} else {
+		case needsPassphrase(err):
+			setWindowText(hwndStatus, L("请输入口令，然后点击“打开令牌库”。", "Enter the passphrase, then click Open vault."))
+			pEnableWindow.Call(uintptr(hwndSave), 0)
+			pEnableWindow.Call(uintptr(hwndLock), 0)
+			// Unlock can still bring a locked vault back once the passphrase
+			// and token are entered, without opening the page first.
+			pEnableWindow.Call(uintptr(hwndUnlock), 1)
+			pEnableWindow.Call(uintptr(hwndForget), 0)
+			pEnableWindow.Call(uintptr(hwndHotkey), 0)
+		case isWrongPassphrase(err):
+			setWindowText(hwndStatus, L("口令错误，请重新输入后点击“打开令牌库”。", "Wrong passphrase; re-enter it and click Open vault."))
+			pEnableWindow.Call(uintptr(hwndSave), 0)
+			pEnableWindow.Call(uintptr(hwndLock), 0)
+			pEnableWindow.Call(uintptr(hwndUnlock), 1)
+			pEnableWindow.Call(uintptr(hwndForget), 0)
+			pEnableWindow.Call(uintptr(hwndHotkey), 0)
+		default:
 			// An unreadable vault fails closed, exactly like a locked one:
 			// otherwise saving a new token over it would be a way out.
 			setWindowText(hwndStatus, L("请终止越界操作！令牌库无法打开。", "Stop the out-of-bounds operation! The vault cannot be opened."))
@@ -229,6 +254,9 @@ func refreshStatus() {
 		}
 		return
 	}
+
+	pEnableWindow.Call(uintptr(hwndOpen), 1)
+	setWindowText(hwndHotkeyL, LF("审批快捷键：哈希 %s", "Approval shortcut: hash %s", shortHash(hotkeyValueOr(p.HotkeyHash))))
 
 	if p.Locked {
 		setWindowText(hwndStatus, LF("请终止越界操作！已锁定（%s）", "Stop the out-of-bounds operation! LOCKED (%s)", p.LockReason))
@@ -248,6 +276,61 @@ func refreshStatus() {
 	pEnableWindow.Call(uintptr(hwndUnlock), 0)
 	pEnableWindow.Call(uintptr(hwndForget), 1)
 	pEnableWindow.Call(uintptr(hwndHotkey), 1)
+}
+
+// hotkeyValueOr falls back to the default shortcut when the vault does not
+// contain one, keeping the status row populated.
+func hotkeyValueOr(h string) string {
+	if h == "" {
+		return defaultHotkeyHash()
+	}
+	return h
+}
+
+// syncPassphraseFromField copies a typed passphrase into this process's
+// environment, where the vault code already reads it. An empty field keeps
+// an existing GHTB_PASSPHRASE so launches that set the variable still work.
+func syncPassphraseFromField() string {
+	if hwndPassphrase != 0 {
+		if p := getWindowText(hwndPassphrase); p != "" {
+			_ = os.Setenv("GHTB_PASSPHRASE", p)
+			return p
+		}
+	}
+	return os.Getenv("GHTB_PASSPHRASE")
+}
+
+// guiRequirePassphrase makes the passphrase field usable without forcing it
+// on the arena build's DPAPI vault. When required and missing it leaves the
+// field focused instead of letting the operation fail with a CLI-only hint.
+func guiRequirePassphrase(required bool) (string, bool) {
+	p := syncPassphraseFromField()
+	if !required || strings.TrimSpace(p) != "" {
+		return p, true
+	}
+	msgBox(L("请先在上方的“口令”框输入口令。", "Enter a passphrase in the Passphrase field above first."), "ghgit", 0x30)
+	if hwndPassphrase != 0 {
+		pSetFocus.Call(uintptr(hwndPassphrase))
+	}
+	return "", false
+}
+
+// vaultNeedsPassphrase reports whether the stored vault uses a passphrase.
+// A missing or unreadable vault returns false so the action can show its own
+// more specific error.
+func vaultNeedsPassphrase() bool {
+	v, err := readVault()
+	if err != nil {
+		return false
+	}
+	return v.Mode == "passphrase"
+}
+
+// onOpen applies the passphrase field and retries reading the vault without
+// requiring the user to restart the page.
+func onOpen() {
+	syncPassphraseFromField()
+	refreshStatus()
 }
 
 func boolToUptr(b bool) uintptr {
@@ -292,7 +375,7 @@ func windowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		var wr rect
 		pGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr)))
 		pMoveWindow.Call(hwnd, uintptr(wr.left), uintptr(wr.top),
-			uintptr(scaleForDPI(580, newDPI)), uintptr(scaleForDPI(370, newDPI)), 1)
+			uintptr(scaleForDPI(580, newDPI)), uintptr(scaleForDPI(430, newDPI)), 1)
 		layoutControls(syscall.Handle(hwnd), newDPI)
 		return 0
 
@@ -316,6 +399,9 @@ func windowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		case idLang:
 			onLang()
 			return 0
+		case idOpen:
+			onOpen()
+			return 0
 		}
 
 	// Static controls paint their background with the dialog grey unless told
@@ -323,6 +409,8 @@ func windowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	case wmSaveDone:
 		uiLog("wmSaveDone received")
 		pEnableWindow.Call(uintptr(hwndSave), 1)
+		pEnableWindow.Call(uintptr(hwndOpen), 1)
+		pEnableWindow.Call(uintptr(hwndPassphrase), 1)
 		setWindowText(hwndToken, "")
 		refreshStatus()
 		if saveResult.err != nil {
@@ -404,6 +492,12 @@ func onSave() {
 		msgBox(L("请先输入令牌。", "Enter a token first."), "ghgit", 0x30)
 		return
 	}
+	// Saving always writes a passphrase vault in production, even when the
+	// old file was DPAPI, so the UI asks for a passphrase before calling
+	// storeToken. The environment fallback keeps scripted launches working.
+	if _, ok := guiRequirePassphrase(defaultVaultMode() == "passphrase"); !ok {
+		return
+	}
 	if locked, reason := isLocked(); locked {
 		setWindowText(hwndToken, "")
 		refreshStatus()
@@ -425,6 +519,8 @@ func onSave() {
 	// started twice.
 	setWindowText(hwndStatus, L("正在向 GitHub 校验令牌…", "Checking the token with GitHub..."))
 	pEnableWindow.Call(uintptr(hwndSave), 0)
+	pEnableWindow.Call(uintptr(hwndOpen), 0)
+	pEnableWindow.Call(uintptr(hwndPassphrase), 0)
 	uiLog("save started")
 	go func() {
 		msg, err := storeToken(token, "")
@@ -440,6 +536,9 @@ func onUnlock() {
 		msgBox(L("请输入当初保存的那个令牌，或同一账户、权限相同的 classic 令牌。", "Enter the stored token, or a classic PAT for the same account with the same scopes."), "ghgit", 0x30)
 		return
 	}
+	if _, ok := guiRequirePassphrase(vaultNeedsPassphrase()); !ok {
+		return
+	}
 	if isDecoy(token) {
 		reason := L("诱饵密钥被使用了", "decoy key used")
 		tripLock(reason)
@@ -449,6 +548,10 @@ func onUnlock() {
 		return
 	}
 	if err := unlockVault(token); err != nil {
+		if needsPassphrase(err) || isWrongPassphrase(err) {
+			msgBox(err.Error(), "ghgit", 0x10)
+			return
+		}
 		if locked, reason := isLocked(); locked {
 			msgBox(lockNotice(reason)+"\n\n"+err.Error(), "ghgit", 0x10)
 		} else {
@@ -462,6 +565,9 @@ func onUnlock() {
 }
 
 func onLock() {
+	if _, ok := guiRequirePassphrase(vaultNeedsPassphrase()); !ok {
+		return
+	}
 	if locked, reason := isLocked(); locked {
 		refreshStatus()
 		msgBox(lockNotice(reason), "ghgit", 0x10)
@@ -476,6 +582,9 @@ func onLock() {
 }
 
 func onForget() {
+	if _, ok := guiRequirePassphrase(vaultNeedsPassphrase()); !ok {
+		return
+	}
 	if err := forgetVault(); err != nil {
 		if locked, reason := isLocked(); locked {
 			msgBox(lockNotice(reason), "ghgit", 0x10)
@@ -495,6 +604,9 @@ func onForget() {
 // no plaintext to find later - which also means it can never be displayed back,
 // only replaced.
 func onSetHotkey() {
+	if _, ok := guiRequirePassphrase(vaultNeedsPassphrase()); !ok {
+		return
+	}
 	if locked, reason := isLocked(); locked {
 		refreshStatus()
 		msgBox(lockNotice(reason), "ghgit", 0x10)
@@ -537,6 +649,7 @@ func onHotkeyCaptured(combo, label string, ok bool) {
 			"ghgit", 0x30)
 		return
 	}
+	syncPassphraseFromField()
 	if err := setHotkeyHash(hashCombo(combo)); err != nil {
 		refreshStatus()
 		if locked, reason := isLocked(); locked {
@@ -567,12 +680,14 @@ func onLang() {
 // applyLanguage writes every fixed label in the current language.
 func applyLanguage() {
 	setWindowText(mainHwnd, L("ghgit - 令牌配置", "ghgit - Token configuration"))
+	setWindowText(hwndPassphraseLabel, L("口令（只写：打开或保存令牌库时需要）", "Passphrase (write-only: needed to open or save the vault)"))
+	setWindowText(hwndOpen, L("打开令牌库", "Open vault"))
 	setWindowText(hwndTokenLabel, L("令牌（只写：保存后加密，不再显示）", "Token (write-only: encrypted on save, never shown again)"))
 	setWindowText(hwndSave, L("保存令牌", "Save token"))
 	setWindowText(hwndUnlock, L("解锁", "Unlock"))
 	setWindowText(hwndLock, L("立即锁定", "Lock now"))
 	setWindowText(hwndForget, L("移除令牌", "Remove token"))
-	setWindowText(hwndHint, L("保存会替换已存的令牌。解锁必须输入当初保存的那个令牌。", "Saving replaces the stored token. Unlocking needs the exact token that was stored."))
+	setWindowText(hwndHint, L("保存会替换已存的令牌。解锁可输入原令牌，或同一账户、权限相同的 classic 令牌。", "Saving replaces the stored token. Unlocking takes the stored token, or a classic PAT for the same account and scopes."))
 	if hwndLang != 0 {
 		setWindowText(hwndLang, L("English", "中文"))
 	}
@@ -713,7 +828,11 @@ func openConfigWindow() int {
 
 	pShowWindow.Call(r, swShow)
 	pUpdateWindow.Call(r)
-	pSetFocus.Call(uintptr(hwndToken))
+	if os.Getenv("GHTB_PASSPHRASE") == "" {
+		pSetFocus.Call(uintptr(hwndPassphrase))
+	} else {
+		pSetFocus.Call(uintptr(hwndToken))
+	}
 	atomic.StoreInt64(&beatAlive, 1)
 	startUIWatchdog()
 

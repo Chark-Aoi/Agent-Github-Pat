@@ -21,7 +21,11 @@ Everything else follows from that one property.
   reading its state decrypts the old single block, which also contains the
   token. The first lock, unlock, hotkey change or save migrates it.
 - The passphrase is read from `GHTB_PASSPHRASE` in the environment of each
-  `ghgit` process.
+  `ghgit` process. The configuration page also has a write-only passphrase
+  field: it is used for opening, saving, unlocking, locking and shortcut
+  changes in that GUI process, and is never written to disk or the audit log.
+  A freshly launched GUI asks for the passphrase and can open a vault without
+  restarting or exporting the variable first.
 - A production build does not open an old DPAPI vault. Saving the token with a
   passphrase replaces it; the configuration page shows that migration path.
 - Injects the token into git through `GIT_ASKPASS` and an environment variable,
@@ -208,8 +212,10 @@ ghgit <git command> [args...]       run git with the bundled tree
 ```
 
 Production `token init` accepts only `--mode passphrase`, and
-`GHTB_PASSPHRASE` must be set for it and for the configuration page. The arena
-build keeps its disposable DPAPI vault unless another mode is chosen.
+`GHTB_PASSPHRASE` must be set for it. The configuration page accepts the
+passphrase in its own write-only field, so it does not require the environment
+variable. The arena build keeps its disposable DPAPI vault unless another
+mode is chosen.
 
 Wrapper verbs live under `token` (plus `task new` and `-k`) so that
 `ghgit status`, `ghgit init` and `ghgit config` keep meaning what git means

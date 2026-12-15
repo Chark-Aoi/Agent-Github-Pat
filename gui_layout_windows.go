@@ -9,7 +9,8 @@ import (
 
 func allControls() []syscall.Handle {
 	return []syscall.Handle{
-		hwndStatus, hwndTokenLabel, hwndToken, hwndSave, hwndUnlock,
+		hwndStatus, hwndPassphraseLabel, hwndPassphrase, hwndOpen,
+		hwndTokenLabel, hwndToken, hwndSave, hwndUnlock,
 		hwndLock, hwndForget, hwndHint, hwndHotkeyL, hwndHotkey,
 		hwndLangLabel, hwndLang,
 	}
@@ -20,6 +21,11 @@ func allControls() []syscall.Handle {
 // rebuilding the window.
 func createControls() {
 	hwndStatus = createChild("STATIC", "", wsChild|wsVisible|ssLeft, 0, 0, 10, 10, 0)
+	hwndPassphraseLabel = createChild("STATIC", L("口令（只写：打开或保存令牌库时需要）", "Passphrase (write-only: needed to open or save the vault)"),
+		wsChild|wsVisible|ssLeft, 0, 0, 10, 10, 0)
+	hwndPassphrase = createChild("EDIT", "", wsChild|wsVisible|wsBorder|wsTabStop|esPassword|esAutoHScroll,
+		0, 0, 10, 10, 0)
+	hwndOpen = createChild("BUTTON", L("打开令牌库", "Open vault"), wsChild|wsVisible|wsTabStop, 0, 0, 10, 10, idOpen)
 	hwndTokenLabel = createChild("STATIC", L("令牌（只写：保存后加密，不再显示）", "Token (write-only: encrypted on save, never shown again)"),
 		wsChild|wsVisible|ssLeft, 0, 0, 10, 10, 0)
 	hwndToken = createChild("EDIT", "", wsChild|wsVisible|wsBorder|wsTabStop|esPassword|esAutoHScroll,
@@ -80,11 +86,20 @@ func layoutControls(hwnd syscall.Handle, dpi int32) {
 	y := s(16)
 	moveChild(hwndStatus, margin, y, w, s(20))
 	y += s(34)
+	bw, bh := s(110), s(32)
+	moveChild(hwndPassphraseLabel, margin, y, w, s(18))
+	y += s(24)
+	pw := w - bw - gap
+	if pw < s(160) {
+		pw = s(160)
+	}
+	moveChild(hwndPassphrase, margin, y, pw, s(26))
+	moveChild(hwndOpen, margin+pw+gap, y, bw, bh)
+	y += s(42)
 	moveChild(hwndTokenLabel, margin, y, w, s(18))
 	y += s(24)
 	moveChild(hwndToken, margin, y, w, s(26))
 	y += s(42)
-	bw, bh := s(110), s(32)
 	moveChild(hwndSave, margin, y, bw, bh)
 	moveChild(hwndUnlock, margin+bw+gap, y, bw, bh)
 	moveChild(hwndLock, margin+2*(bw+gap), y, bw, bh)
