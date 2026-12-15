@@ -1,0 +1,20 @@
+# build output
+ghgit.exe
+ghgit.exe~
+ghgit-arena.exe
+ghgit-arena.exe~
+dist/
+
+# local state and test sandboxes
+.state/
+arena-state/
+arena/run/
+
+# third-party source used to assemble dist/git
+MinGit-*/
+
+# local Go caches, kept in-repo so the toolchain works without a system Go
+.gocache/
+.gomodcache/
+.gopath/
+.scache/

@@ -1,0 +1,278 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// isCLICommand reports whether args[0] belongs to the wrapper rather than git.
+//
+// Everything the user can type is namespaced under "token" so that real git
+// subcommands keep working: "ghgit status" must run git status, not print the
+// vault summary. Only "version" is a bare verb, and git has no such command.
+func isCLICommand(a string) bool {
+	switch a {
+	case "version", "--gh-version", "token":
+		return true
+	}
+	return false
+}
+
+// isInternalCommand matches the hooks git and our own child processes call.
+// They are gated by an environment marker so a person cannot invoke them by
+// accident.
+func isInternalCommand(a string) bool {
+	switch a {
+	case "askpass":
+		return true
+	}
+	return false
+}
+
+// runCLI handles the wrapper's own verbs. Anything else is git.
+func runCLI(cmd string, args []string) int {
+	switch cmd {
+	case "version", "--gh-version":
+		fmt.Printf("ghgit %s\n", wrapperVersion)
+		return 0
+	case "token":
+		return cliToken(args)
+	case "askpass":
+		if os.Getenv("GHTB_ASKPASS_MODE") != "1" {
+			return 1
+		}
+		return runAskpass(args)
+	}
+	return 2
+}
+
+// cliToken is the wrapper's own namespace: ghgit token <verb>.
+func cliToken(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, L("用法：ghgit token <init|status|whoami|forget|config|lock|unlock>", "usage: ghgit token <init|status|whoami|forget|config|lock|unlock>"))
+		return 2
+	}
+	verb, rest := args[0], args[1:]
+	switch verb {
+	case "init":
+		return cliInit(rest)
+	case "status":
+		return cliStatus()
+	case "whoami":
+		return cliWhoami()
+	case "forget":
+		return cliForget()
+	case "config":
+		if len(rest) > 0 && rest[0] == "--selftest" {
+			return selftestConfigWindow(false)
+		}
+		if len(rest) > 0 && rest[0] == "--selftest-live" {
+			return selftestConfigWindow(true)
+		}
+		if len(rest) > 0 && rest[0] == "--selftest-hotkey" {
+			n := 10
+			if len(rest) > 1 {
+				fmt.Sscanf(rest[1], "%d", &n)
+			}
+			return selftestHotkeyCapture(n)
+		}
+		return openConfigWindow()
+	case "lock":
+		if err := lockVault(L("从命令行锁定", "locked from the command line")); err != nil {
+			fmt.Fprintf(os.Stderr, "ghgit token lock: %v\n", err)
+			return 1
+		}
+		fmt.Println(L("已锁定", "locked"))
+		return 0
+	case "unlock":
+		// Unlocking from the command line takes the token on stdin, which is the
+		// same bar as the config page: you must still hold the secret.
+		reader := bufio.NewReader(os.Stdin)
+		line, _ := reader.ReadString('\n')
+		tok := strings.TrimSpace(line)
+		if isDecoy(tok) {
+			fmt.Fprintln(os.Stderr, L("ghgit token unlock: 那是诱饵令牌", "ghgit token unlock: that is the decoy token"))
+			return 7
+		}
+		if err := unlockVault(tok); err != nil {
+			fmt.Fprintf(os.Stderr, "ghgit token unlock: %v\n", err)
+			return 1
+		}
+		fmt.Println(L("已解锁", "unlocked"))
+		return 0
+	}
+	fmt.Fprintf(os.Stderr, "%s", LF("ghgit token: 未知的子命令 %q\n", "ghgit token: unknown verb %q\n", verb))
+	return 2
+}
+
+func cliInit(args []string) int {
+	mode := "dpapi"
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--mode":
+			if i+1 < len(args) {
+				mode = args[i+1]
+				i++
+			}
+		case "--mode=passphrase":
+			mode = "passphrase"
+		case "--mode=dpapi":
+			mode = "dpapi"
+		}
+	}
+	if mode != "dpapi" && mode != "passphrase" {
+		fmt.Fprintln(os.Stderr, L("ghgit token init: --mode 只能是 dpapi 或 passphrase", "ghgit token init: --mode must be dpapi or passphrase"))
+		return 2
+	}
+
+	fmt.Fprint(os.Stderr, L("粘贴 GitHub 令牌后按回车。\n", "Paste the GitHub token, then press Enter.\n"))
+	fmt.Fprint(os.Stderr, L("（输入从标准输入读取，不会回显，也不会写入日志。）\n", "(The input is read from stdin and is never echoed back or logged.)\n"))
+
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(os.Stderr, L("ghgit token init: 标准输入里没有令牌", "ghgit token init: no token on stdin"))
+		return 2
+	}
+	token := strings.TrimSpace(line)
+	if token == "" {
+		fmt.Fprintln(os.Stderr, L("ghgit token init: 令牌为空", "ghgit token init: empty token"))
+		return 2
+	}
+
+	if isDecoy(token) {
+		tripLock(L("诱饵令牌被使用了", "decoy token used"))
+		fmt.Fprintln(os.Stderr, L("ghgit token init: 那是诱饵令牌，令牌库已被锁定", "ghgit token init: that was the decoy token; the vault is locked"))
+		return 7
+	}
+
+	fmt.Fprintln(os.Stderr, L("正在向 api.github.com 校验令牌…", "Checking the token with api.github.com ..."))
+	msg, err := storeToken(token, mode)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ghgit token init: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(os.Stderr, msg)
+	fmt.Fprintf(os.Stderr, "%s", LF("令牌库：%s\n", "Vault: %s\n", vaultPath()))
+	return 0
+}
+
+// storeToken validates a token with GitHub, seals it and writes the vault.
+// It is shared by the CLI and the config window so both behave identically.
+func storeToken(token, mode string) (string, error) {
+	if mode == "" {
+		mode = "dpapi"
+	}
+	if mode != "dpapi" && mode != "passphrase" {
+		return "", fmt.Errorf("%s", L("--mode 只能是 dpapi 或 passphrase", "--mode must be dpapi or passphrase"))
+	}
+
+	info, err := inspectToken(token)
+	if err != nil {
+		return "", err
+	}
+
+	pass := ""
+	if mode == "passphrase" {
+		pass = os.Getenv("GHTB_PASSPHRASE")
+		if pass == "" {
+			return "", fmt.Errorf("%s", L("口令模式需要设置环境变量 GHTB_PASSPHRASE", "set GHTB_PASSPHRASE for passphrase mode"))
+		}
+	}
+
+	v, err := sealPayload(&vaultPayload{Token: token, Login: info.Login}, mode, pass)
+	if err != nil {
+		return "", err
+	}
+	v.Meta = vaultMeta{
+		Alias:     "default",
+		Login:     info.Login,
+		Scopes:    info.Scopes,
+		Fp:        fingerprint(token),
+		CreatedAt: time.Now().Format(time.RFC3339),
+	}
+	if err := writeVault(v); err != nil {
+		return "", err
+	}
+
+	msg := LF("已保存 %s 的令牌（模式：%s，类型：%s，权限：%q）",
+		"Stored token for %s (mode: %s, type: %s, scopes: %q)",
+		info.Login, mode, info.Type, info.Scopes)
+	if info.ExpiresAt != "" {
+		msg += LF("\n过期时间：%s", "\nExpires: %s", info.ExpiresAt)
+	}
+	return msg, nil
+}
+
+func cliStatus() int {
+	v, err := readVault()
+	if err != nil {
+		if os.IsNotExist(err) {
+			fmt.Println(L("尚未保存令牌", "no token stored"))
+			return 0
+		}
+		fmt.Fprintf(os.Stderr, "ghgit token status: %v\n", err)
+		return 1
+	}
+	fmt.Printf("%s", LF("别名：  %s\n", "alias:   %s\n", v.Meta.Alias))
+	fmt.Printf("%s", LF("账户：  %s\n", "login:   %s\n", v.Meta.Login))
+	fmt.Printf("%s", LF("模式：  %s\n", "mode:    %s\n", v.Mode))
+	fmt.Printf("%s", LF("权限：  %s\n", "scopes:  %s\n", orDash(v.Meta.Scopes)))
+	fmt.Printf("%s", LF("指纹：  %s\n", "fp:      %s\n", orDash(v.Meta.Fp)))
+	fmt.Printf("%s", LF("创建于：%s\n", "created: %s\n", v.Meta.CreatedAt))
+	fmt.Printf("%s", LF("令牌库：%s\n", "vault:   %s\n", vaultPath()))
+	return 0
+}
+
+func cliWhoami() int {
+	tok, err := currentToken()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ghgit whoami: %v\n", err)
+		return 1
+	}
+	info, err := inspectToken(tok)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ghgit whoami: %v\n", err)
+		return 1
+	}
+	fmt.Printf("%s", LF("%s（%s，权限：%q）\n", "%s (%s, scopes: %q)\n", info.Login, info.Type, info.Scopes))
+	return 0
+}
+
+func cliForget() int {
+	if err := os.Remove(vaultPath()); err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "ghgit forget: %v\n", err)
+		return 1
+	}
+	fmt.Println(L("令牌已移除", "token removed"))
+	return 0
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// currentToken opens the vault for the lifetime of one operation.
+//
+// A locked vault yields ErrLocked and nothing else: no token, no partial
+// result, no way to read the secret out of a failed request.
+func currentToken() (string, error) {
+	v, p, err := loadPayload()
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("%s", L("尚未保存令牌；请先运行 ghgit token init", "no token stored; run ghgit token init"))
+		}
+		return "", err
+	}
+	_ = v
+	if p.Locked {
+		return "", ErrLocked
+	}
+	return p.Token, nil
+}

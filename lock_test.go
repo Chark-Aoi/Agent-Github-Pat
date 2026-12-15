@@ -1,0 +1,171 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// newTestVault writes a vault holding token, sealed with mode/passphrase.
+func newTestVault(t *testing.T, token, mode, pass string) {
+	t.Helper()
+	v, err := sealPayload(&vaultPayload{Token: token, Login: "tester"}, mode, pass)
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	v.Meta = vaultMeta{Alias: "default", Login: "tester", CreatedAt: "2026-01-01T00:00:00Z"}
+	if err := writeVault(v); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+}
+
+func TestLockedVaultRefusesToken(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GHTB_STATE_DIR", dir)
+	t.Setenv("GHTB_PASSPHRASE", "pw")
+	newTestVault(t, "ghp_real", "passphrase", "pw")
+
+	if locked, _ := isLocked(); locked {
+		t.Fatal("a fresh vault should be unlocked")
+	}
+	if tok, err := currentToken(); err != nil || tok != "ghp_real" {
+		t.Fatalf("currentToken = %q, %v", tok, err)
+	}
+
+	if err := lockVault("test"); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	if locked, _ := isLocked(); !locked {
+		t.Fatal("vault did not lock")
+	}
+	if _, err := currentToken(); err != ErrLocked {
+		t.Fatalf("locked vault returned %v, want ErrLocked", err)
+	}
+
+	// The lock must not be a plain field someone can edit away.
+	raw, err := os.ReadFile(filepath.Join(dir, "vault.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "locked") {
+		t.Fatal("lock state is visible in the plaintext vault file")
+	}
+}
+
+func TestUnlockRequiresTheSameToken(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GHTB_STATE_DIR", dir)
+	t.Setenv("GHTB_PASSPHRASE", "pw")
+	newTestVault(t, "ghp_real", "passphrase", "pw")
+	if err := lockVault("test"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := unlockVault("ghp_different"); err == nil {
+		t.Fatal("a different token unlocked the vault")
+	}
+	if locked, _ := isLocked(); !locked {
+		t.Fatal("a failed unlock cleared the lock")
+	}
+	if err := unlockVault("ghp_real"); err != nil {
+		t.Fatalf("unlock with the right token: %v", err)
+	}
+	if locked, _ := isLocked(); locked {
+		t.Fatal("still locked after a successful unlock")
+	}
+}
+
+func TestWrongPassphraseCannotUnlock(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GHTB_STATE_DIR", dir)
+	t.Setenv("GHTB_PASSPHRASE", "pw")
+	newTestVault(t, "ghp_real", "passphrase", "pw")
+	if err := lockVault("test"); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GHTB_PASSPHRASE", "wrong")
+	if locked, _ := isLocked(); !locked {
+		t.Fatal("an unreadable vault must count as locked")
+	}
+	if err := unlockVault("ghp_real"); err == nil {
+		t.Fatal("unlocked with the wrong passphrase")
+	}
+}
+
+func TestDecoyRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GHTB_STATE_DIR", dir)
+	t.Setenv("GHTB_PASSPHRASE", "pw")
+	newTestVault(t, "ghp_real", "passphrase", "pw")
+
+	d1, err := decoyToken()
+	if err != nil {
+		t.Fatalf("decoy: %v", err)
+	}
+	if !strings.HasPrefix(d1, "github_pat_DECOY_") {
+		t.Fatalf("decoy does not look like a token: %q", d1)
+	}
+	if !isDecoy(d1) {
+		t.Fatal("the decoy was not recognised")
+	}
+	if isDecoy("ghp_real") {
+		t.Fatal("the real token was mistaken for the decoy")
+	}
+
+	// The decoy is stable across runs but never equals the real token.
+	d2, _ := decoyToken()
+	if d1 != d2 {
+		t.Fatalf("decoy changed between calls: %q vs %q", d1, d2)
+	}
+}
+
+func TestLockSummaryMentionsConfig(t *testing.T) {
+	t.Setenv("GHTB_LANG", "en")
+	if !strings.Contains(lockSummary("decoy"), "config") {
+		t.Fatal("lock message does not tell the user where to unlock")
+	}
+}
+
+func TestMissingVaultErrorsAreReadable(t *testing.T) {
+	t.Setenv("GHTB_LANG", "en")
+	t.Setenv("GHTB_STATE_DIR", t.TempDir())
+	t.Setenv("GHTB_PASSPHRASE", "")
+
+	err := setHotkeyHash(hashCombo("ctrl+alt+vk71"))
+	if err == nil || !strings.Contains(err.Error(), "no token stored") {
+		t.Fatalf("setHotkeyHash on a missing vault = %v", err)
+	}
+	if strings.Contains(err.Error(), "specified") {
+		t.Fatalf("still leaking the raw filesystem error: %v", err)
+	}
+	err = unlockVault("ghp_anything")
+	if err == nil || !strings.Contains(err.Error(), "no token stored") {
+		t.Fatalf("unlockVault on a missing vault = %v", err)
+	}
+}
+
+func TestLanguageSwitch(t *testing.T) {
+	t.Setenv("GHTB_STATE_DIR", t.TempDir())
+	t.Setenv("GHTB_LANG", "")
+	if err := setLang("en"); err != nil {
+		t.Fatalf("setLang(en): %v", err)
+	}
+	if got := L("中文", "english"); got != "english" {
+		t.Fatalf("L after setLang(en) = %q", got)
+	}
+	if err := setLang("zh"); err != nil {
+		t.Fatalf("setLang(zh): %v", err)
+	}
+	if got := L("中文", "english"); got != "中文" {
+		t.Fatalf("L after setLang(zh) = %q", got)
+	}
+	if err := setLang("fr"); err == nil {
+		t.Fatal("setLang accepted an unknown language")
+	}
+	t.Setenv("GHTB_LANG", "en")
+	if got := L("中文", "english"); got != "english" {
+		t.Fatalf("GHTB_LANG did not override the saved choice: %q", got)
+	}
+}
