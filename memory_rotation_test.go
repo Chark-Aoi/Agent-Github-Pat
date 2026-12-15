@@ -6,6 +6,20 @@ import (
 	"time"
 )
 
+func TestMemoryRotationDelayIsRandomWithinBounds(t *testing.T) {
+	seen := make(map[time.Duration]struct{})
+	for i := 0; i < 100; i++ {
+		d := memoryRotationDelay()
+		if d < memoryRotationMinInterval || d > memoryRotationMaxInterval {
+			t.Fatalf("rotation delay %v outside [%v, %v]", d, memoryRotationMinInterval, memoryRotationMaxInterval)
+		}
+		seen[d] = struct{}{}
+	}
+	if len(seen) < 2 {
+		t.Fatal("rotation delay did not vary across draws")
+	}
+}
+
 func TestMemoryPoolRotatesPureRandomFakes(t *testing.T) {
 	memoryPoolCleanup(t)
 	real := "ghp_" + strings.Repeat("G", 36)

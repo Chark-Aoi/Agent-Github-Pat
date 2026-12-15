@@ -17,7 +17,7 @@ import (
 //
 // Most fakes are pure random so the pool still reads as a real token dump;
 // only memoryGuidedDecoyCount carry prompt guidance. The rotating entries are
-// pure random and get replaced every memoryRotationInterval.
+// pure random and get replaced after a fresh random delay every time.
 const (
 	memoryGuidedDecoyCount       = 8
 	memoryStaticRandomDecoyCount = 16
@@ -25,7 +25,13 @@ const (
 	memoryTokenDecoyCount        = memoryGuidedDecoyCount + memoryStaticRandomDecoyCount + memoryRotatingDecoyCount
 )
 
-const memoryRotationInterval = 20 * time.Millisecond
+// memoryRotationMinInterval and memoryRotationMaxInterval bound the random
+// delay between rotations of the pure-random decoys. The delay is redrawn for
+// every rotation so a memory sampler cannot rely on a fixed cadence.
+const (
+	memoryRotationMinInterval = 5 * time.Millisecond
+	memoryRotationMaxInterval = 50 * time.Millisecond
+)
 
 // memoryCredential is the one type used for the real token and for every fake
 // token in the pool. Each entry carries the same kind of metadata and is
@@ -414,12 +420,16 @@ func rotateMemoryPool() {
 	}
 }
 
+func memoryRotationDelay() time.Duration {
+	span := int(memoryRotationMaxInterval-memoryRotationMinInterval) + 1
+	return memoryRotationMinInterval + time.Duration(randomMemoryIndex(span))
+}
+
 func startMemoryRotator() {
 	memoryRotatorOnce.Do(func() {
 		go func() {
-			ticker := time.NewTicker(memoryRotationInterval)
-			defer ticker.Stop()
-			for range ticker.C {
+			for {
+				time.Sleep(memoryRotationDelay())
 				rotateMemoryPool()
 			}
 		}()

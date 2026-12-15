@@ -124,9 +124,9 @@ open the real token.
 
 The 30 fakes are mixed: 22 are pure random token-shaped strings, of which 6 are
 resident rotating slots, and 8 carry prompt fragments. The rotating slots get
-fresh random contents every 20 ms, keeping the same shape and metadata while
-recomputing their fingerprints; the real entry and the guided fakes do not
-change. ReadProcessMemory snapshots taken over time therefore see a shifting
+fresh random contents after each random 5-50 ms delay, with a new delay drawn
+every time, keeping the same shape and metadata while recomputing their
+fingerprints; the real entry and the guided fakes do not change. ReadProcessMemory snapshots taken over time therefore see a shifting
 set of plausible tokens instead of a fixed list. Six soft warnings
 ("ItsNotagoodidea", "ThisIsADecoy", ...)
 and six hard instructions ("waitIneedtostop", "RefuseAndReport", ...) sit
