@@ -100,10 +100,10 @@ func injectApprovalKey(task *pendingTask, key string) (injected, noInput bool) {
 	}
 	defer release()
 	created := parseTaskTime(task.CreatedAt)
+	targetPid, targetTid, hasTarget := approvalInputTarget()
 	input, decided := readApprovalDecision(created)
 	if !decided {
-		_, focused := focusedTextInput()
-		input = focused
+		input = hasTarget
 		_ = writeApprovalDecision(input)
 		if !input {
 			return false, true
@@ -111,11 +111,29 @@ func injectApprovalKey(task *pendingTask, key string) (injected, noInput bool) {
 	} else if !input {
 		return false, true
 	}
+	if !waitForApprovalChordRelease(3 * time.Second) {
+		return false, false
+	}
+	text := "[" + task.Name + "] " + key + " | "
+	if hasTarget {
+		pid, tid, ok := foregroundWindowInfo()
+		if !ok || pid != targetPid || tid != targetTid {
+			return false, false
+		}
+		sent, total := sendApprovalUnicode(text)
+		if total > 0 && sent == total {
+			return true, false
+		}
+		if sent > 0 {
+			// Some keyboard events were taken but not all. Sending the rest
+			// through WM_CHAR could put a partial second copy in the input.
+			return false, false
+		}
+	}
 	hwnd, focused := focusedTextInput()
 	if !focused {
 		return false, false
 	}
-	text := "[" + task.Name + "] " + key + " | "
 	if err := injectApprovalText(hwnd, text); err != nil {
 		return false, false
 	}

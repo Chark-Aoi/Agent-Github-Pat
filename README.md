@@ -56,9 +56,12 @@ it injects a separate, program-generated approval key into the text input that
 currently has focus. The injected text is labelled with the task name, and
 each pending task gets its own key. If no editable text input is focused when
 the shortcut is pressed, that round's fake key, approval key and task are
-cancelled and the bait is retired. Multiple blocked tasks all wait for the same
-shortcut; when it is pressed with an input focused, all their keys are injected
-in one serialized burst.
+cancelled and the bait is retired. Chromium-based windows, including the
+Electron assistant window, do not expose their focused web control as a classic
+edit control; for those windows the shortcut treats the foreground window as
+the target, so click the intended input first. Multiple blocked tasks all wait
+for the same shortcut; when it is pressed with an input focused, all their keys
+are injected in one serialized burst.
 
 The injected key is never itself accepted. To approve, insert any one
 character anywhere in it and run `ghgit -k <altered key>`. `-k` verifies the
