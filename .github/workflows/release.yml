@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build ghgit.exe
+        shell: cmd
+        env:
+          GOPROXY: https://proxy.golang.org,direct
+        run: build.cmd
+
+      - name: Write SHA-256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 -Path ghgit.exe).Hash.ToLower()
+          "$hash  ghgit.exe" | Set-Content -Encoding ascii ghgit.exe.sha256
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create $tag ghgit.exe ghgit.exe.sha256 --title "ghgit $tag" --verify-tag --generate-notes
