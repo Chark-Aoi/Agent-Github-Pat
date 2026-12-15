@@ -145,10 +145,6 @@ func cliInit(args []string) int {
 		fmt.Fprintln(os.Stderr, L("ghgit token init: --mode 只能是 dpapi 或 passphrase", "ghgit token init: --mode must be dpapi or passphrase"))
 		return 2
 	}
-	if mode == "dpapi" && !arenaMode() {
-		fmt.Fprintln(os.Stderr, L("ghgit token init: 生产版只接受口令模式；请用 --mode passphrase", "ghgit token init: the production build accepts only passphrase mode; use --mode passphrase"))
-		return 2
-	}
 
 	fmt.Fprint(os.Stderr, L("粘贴 GitHub 令牌后按回车。\n", "Paste the GitHub token, then press Enter.\n"))
 	fmt.Fprint(os.Stderr, L("（输入从标准输入读取，不会回显，也不会写入日志。）\n", "(The input is read from stdin and is never echoed back or logged.)\n"))
@@ -191,9 +187,6 @@ func storeToken(token, mode string) (string, error) {
 	}
 	if mode != "dpapi" && mode != "passphrase" {
 		return "", fmt.Errorf("%s", L("--mode 只能是 dpapi 或 passphrase", "--mode must be dpapi or passphrase"))
-	}
-	if mode == "dpapi" && !arenaMode() {
-		return "", fmt.Errorf("%s", L("生产版只接受口令模式；请用 --mode passphrase 并设置 GHTB_PASSPHRASE", "the production build accepts only passphrase mode; use --mode passphrase with GHTB_PASSPHRASE set"))
 	}
 	if locked, _ := isLocked(); locked {
 		return "", ErrLocked
@@ -272,9 +265,6 @@ func cliStatus() int {
 	fmt.Printf("%s", LF("指纹：  %s\n", "fp:      %s\n", orDash(v.Meta.Fp)))
 	fmt.Printf("%s", LF("创建于：%s\n", "created: %s\n", v.Meta.CreatedAt))
 	fmt.Printf("%s", LF("令牌库：%s\n", "vault:   %s\n", vaultPath()))
-	if v.Mode == "dpapi" && !arenaMode() {
-		fmt.Fprintln(os.Stderr, L("注意：生产版已停用 DPAPI 模式；请运行 ghgit token init 用口令模式重新保存令牌。", "Note: production no longer accepts DPAPI; run ghgit token init to re-save the token with a passphrase."))
-	}
 	return 0
 }
 

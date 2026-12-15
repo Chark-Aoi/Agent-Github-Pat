@@ -78,7 +78,9 @@ func TestEquivalentClassicTokenUnlocksTheVault(t *testing.T) {
 		copy := *stored
 		return &copy, nil
 	}
-	if _, err := storeToken("ghp_stored", ""); err != nil {
+	// Passphrase mode remains available as an explicit choice, so exercise the
+	// equivalent-classic unlock against a passphrase vault.
+	if _, err := storeToken("ghp_stored", "passphrase"); err != nil {
 		t.Fatalf("storeToken: %v", err)
 	}
 	v, p, err := loadPayload()
@@ -237,7 +239,7 @@ func TestExactOnlyVaultsDoNotCallGitHubOnMismatch(t *testing.T) {
 	}
 }
 
-func TestProductionStoreDefaultsToPassphraseAndRejectsDPAPI(t *testing.T) {
+func TestStoreDefaultsToDPAPIAndKeepsPassphraseOptional(t *testing.T) {
 	withProductionAccountState(t)
 	preserveInspectToken(t)
 
@@ -249,6 +251,8 @@ func TestProductionStoreDefaultsToPassphraseAndRejectsDPAPI(t *testing.T) {
 		copy := *stored
 		return &copy, nil
 	}
+	// The environment has GHTB_PASSPHRASE set, yet a save with no explicit mode
+	// still chooses DPAPI. Passphrase mode is opt-in only.
 	if _, err := storeToken("ghp_token", ""); err != nil {
 		t.Fatalf("storeToken default mode: %v", err)
 	}
@@ -256,35 +260,51 @@ func TestProductionStoreDefaultsToPassphraseAndRejectsDPAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadPayload: %v", err)
 	}
-	if v.Mode != "passphrase" {
-		t.Fatalf("production default mode = %q, want passphrase", v.Mode)
+	if v.Mode != "dpapi" {
+		t.Fatalf("production default mode = %q, want dpapi", v.Mode)
 	}
 	if p.Token != "ghp_token" || p.TokenType != "classic" || p.AccountHash != accountUnlockHash(stored) {
 		t.Fatalf("stored payload = token %q type %q hash %q", p.Token, p.TokenType, p.AccountHash)
 	}
 
-	if _, err := storeToken("ghp_other", "dpapi"); err == nil || !strings.Contains(strings.ToLower(err.Error()), "passphrase") {
-		t.Fatalf("production DPAPI store err = %v, want a passphrase-mode refusal", err)
+	// Explicit passphrase mode still requires a passphrase and never replaces
+	// the stored vault when it is missing.
+	t.Setenv("GHTB_PASSPHRASE", "")
+	if _, err := storeToken("ghp_other", "passphrase"); err == nil || !strings.Contains(strings.ToLower(err.Error()), "passphrase") {
+		t.Fatalf("passphrase store without a passphrase err = %v", err)
 	}
 	v2, p2, err := loadPayload()
 	if err != nil {
-		t.Fatalf("loadPayload after rejected store: %v", err)
+		t.Fatalf("loadPayload after refused passphrase store: %v", err)
 	}
-	if v2.Mode != "passphrase" || p2.Token != "ghp_token" {
-		t.Fatalf("the rejected store changed the vault: mode %q token %q", v2.Mode, p2.Token)
+	if v2.Mode != "dpapi" || p2.Token != "ghp_token" {
+		t.Fatalf("the refused store changed the vault: mode %q token %q", v2.Mode, p2.Token)
 	}
 
-	if rc := cliInit([]string{"--mode", "dpapi"}); rc != 2 {
-		t.Fatalf("cliInit(dpapi) = %d, want 2", rc)
+	// With a passphrase available, opting in still works.
+	t.Setenv("GHTB_PASSPHRASE", "pw")
+	if _, err := storeToken("ghp_other", "passphrase"); err != nil {
+		t.Fatalf("explicit passphrase store: %v", err)
 	}
-	if got := defaultVaultMode(); got != "passphrase" {
+	v3, p3, err := loadPayload()
+	if err != nil {
+		t.Fatalf("loadPayload after passphrase store: %v", err)
+	}
+	if v3.Mode != "passphrase" || p3.Token != "ghp_other" {
+		t.Fatalf("passphrase vault = mode %q token %q", v3.Mode, p3.Token)
+	}
+	if rc := cliInit([]string{"--mode", "bogus"}); rc != 2 {
+		t.Fatalf("cliInit(bogus) = %d, want 2", rc)
+	}
+	if got := defaultVaultMode(); got != "dpapi" {
 		t.Fatalf("production defaultVaultMode = %q", got)
 	}
 }
 
-func TestProductionLegacyDPAPIVaultIsReplaceableNotLocked(t *testing.T) {
+func TestProductionDPAPIVaultOpensWithoutPassphrase(t *testing.T) {
 	withProductionAccountState(t)
 	preserveInspectToken(t)
+	t.Setenv("GHTB_PASSPHRASE", "")
 
 	v, err := sealPayload(&vaultPayload{Token: "ghp_dpapi_old", Login: "alice"}, "dpapi", "")
 	if err != nil {
@@ -294,25 +314,29 @@ func TestProductionLegacyDPAPIVaultIsReplaceableNotLocked(t *testing.T) {
 	if err := writeVault(v); err != nil {
 		t.Fatalf("writeVault: %v", err)
 	}
-	if _, _, err := loadPayload(); !isDPAPIDisabled(err) {
-		t.Fatalf("loadPayload(DPAPI) = %v, want the disabled-mode error", err)
-	}
 	if locked, reason := isLocked(); locked {
-		t.Fatalf("legacy DPAPI vault is locked (%s), blocking migration", reason)
+		t.Fatalf("DPAPI vault is locked without a passphrase (%s)", reason)
+	}
+	v0, p0, err := loadPayload()
+	if err != nil {
+		t.Fatalf("loadPayload(DPAPI): %v", err)
+	}
+	if v0.Mode != "dpapi" || p0.Token != "ghp_dpapi_old" {
+		t.Fatalf("DPAPI vault = mode %q token %q", v0.Mode, p0.Token)
 	}
 
 	inspectTokenFn = func(string) (*tokenInfo, error) {
 		return &tokenInfo{Login: "alice", UserID: 42, Type: "classic", Scopes: "repo"}, nil
 	}
 	if _, err := storeToken("ghp_new", ""); err != nil {
-		t.Fatalf("migrating by storing a token: %v", err)
+		t.Fatalf("replacing a DPAPI vault without a passphrase: %v", err)
 	}
 	v2, p2, err := loadPayload()
 	if err != nil {
-		t.Fatalf("loadPayload after migration: %v", err)
+		t.Fatalf("loadPayload after replacement: %v", err)
 	}
-	if v2.Mode != "passphrase" || p2.Token != "ghp_new" {
-		t.Fatalf("migrated vault = mode %q token %q", v2.Mode, p2.Token)
+	if v2.Mode != "dpapi" || p2.Token != "ghp_new" {
+		t.Fatalf("replaced vault = mode %q token %q", v2.Mode, p2.Token)
 	}
 }
 

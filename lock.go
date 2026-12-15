@@ -33,23 +33,11 @@ func lockSummary(reason string) string {
 
 func passphrase() string { return os.Getenv("GHTB_PASSPHRASE") }
 
-type dpapiDisabledError struct{}
-
-func (e *dpapiDisabledError) Error() string {
-	return L("生产版只接受口令模式的令牌库；旧 DPAPI 令牌库请用口令重新保存令牌来迁移", "The production build accepts only passphrase vaults; re-save the token with a passphrase to migrate an old DPAPI vault")
-}
-
-var errDPAPIDisabled = &dpapiDisabledError{}
-
-func isDPAPIDisabled(err error) bool { return errors.Is(err, errDPAPIDisabled) }
-
-// defaultVaultMode makes the production build passphrase-only. The arena build
-// keeps DPAPI for its disposable test vault.
+// defaultVaultMode uses Windows DPAPI so a new vault opens automatically,
+// with no passphrase to type. A passphrase mode still exists as an explicit
+// option for those who want it; it is not the default and not required.
 func defaultVaultMode() string {
-	if arenaMode() {
-		return "dpapi"
-	}
-	return "passphrase"
+	return "dpapi"
 }
 
 // loadPayload opens the vault including the token block and returns its
@@ -59,9 +47,6 @@ func loadPayload() (*vaultFile, *vaultPayload, error) {
 	v, err := readVault()
 	if err != nil {
 		return nil, nil, err
-	}
-	if v.Mode == "dpapi" && !arenaMode() {
-		return v, nil, errDPAPIDisabled
 	}
 	p, err := openPayload(v, passphrase())
 	if err != nil {
@@ -79,9 +64,6 @@ func loadPayloadState() (*vaultFile, *vaultPayload, error) {
 	v, err := readVault()
 	if err != nil {
 		return nil, nil, err
-	}
-	if v.Mode == "dpapi" && !arenaMode() {
-		return v, nil, errDPAPIDisabled
 	}
 	if v.Version == vaultVersion {
 		p, err := openPayloadState(v, passphrase())
@@ -237,12 +219,6 @@ func isLocked() (bool, string) {
 	_, p, err := loadPayloadMetadata()
 	if err != nil {
 		if os.IsNotExist(err) {
-			return false, ""
-		}
-		// A production DPAPI vault is no longer accepted. Treat it as
-		// replaceable rather than locked so token init can re-save it under a
-		// passphrase; the old vault is never decrypted in that build.
-		if isDPAPIDisabled(err) {
 			return false, ""
 		}
 		return true, L("令牌库无法打开：", "vault cannot be opened: ") + err.Error()

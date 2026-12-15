@@ -94,7 +94,7 @@ func main() {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, L("ghgit "+versionString()+" - 受管的 git", "ghgit "+versionString()+" - managed git"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token config                         打开令牌配置页", "  ghgit token config                     open the token configuration page"))
-		fmt.Fprintln(os.Stderr, L("  ghgit token init [--mode passphrase]        从标准输入保存令牌", "  ghgit token init [--mode passphrase]        store a token from stdin"))
+		fmt.Fprintln(os.Stderr, L("  ghgit token init [--mode dpapi|passphrase] 从标准输入保存令牌", "  ghgit token init [--mode dpapi|passphrase] store a token from stdin"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token status                         查看已存令牌的信息", "  ghgit token status                     show stored token metadata"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token whoami                         向 GitHub 校验令牌", "  ghgit token whoami                     validate the token with GitHub"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token lock | unlock                  锁定或重新打开令牌库", "  ghgit token lock | unlock              seal or reopen the vault"))

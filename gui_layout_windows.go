@@ -21,7 +21,7 @@ func allControls() []syscall.Handle {
 // rebuilding the window.
 func createControls() {
 	hwndStatus = createChild("STATIC", "", wsChild|wsVisible|ssLeft, 0, 0, 10, 10, 0)
-	hwndPassphraseLabel = createChild("STATIC", L("口令（只写：打开或保存令牌库时需要）", "Passphrase (write-only: needed to open or save the vault)"),
+	hwndPassphraseLabel = createChild("STATIC", L("口令（可选；留空由 Windows 自动解锁）", "Passphrase (optional; blank uses Windows unlock)"),
 		wsChild|wsVisible|ssLeft, 0, 0, 10, 10, 0)
 	hwndPassphrase = createChild("EDIT", "", wsChild|wsVisible|wsBorder|wsTabStop|esPassword|esAutoHScroll,
 		0, 0, 10, 10, 0)
@@ -35,7 +35,7 @@ func createControls() {
 	hwndLock = createChild("BUTTON", L("立即锁定", "Lock now"), wsChild|wsVisible|wsTabStop, 0, 0, 10, 10, idLock)
 	hwndForget = createChild("BUTTON", L("移除令牌", "Remove token"), wsChild|wsVisible|wsTabStop, 0, 0, 10, 10, idForget)
 	hwndHint = createChild("STATIC",
-		L("保存会替换已存的令牌。解锁必须输入当初保存的那个令牌。", "Saving replaces the stored token. Unlocking needs the exact token that was stored."),
+		L("保存会替换已存的令牌。口令留空：Windows 自动解锁；填写口令：用该口令解锁。", "Saving replaces the stored token. Blank passphrase: automatic Windows unlock; filled: unlock with that passphrase."),
 		wsChild|wsVisible|ssLeft, 0, 0, 10, 10, 0)
 	hwndHotkeyL = createChild("STATIC", "", wsChild|wsVisible|ssLeft, 0, 0, 10, 10, 0)
 	hwndHotkey = createChild("BUTTON", L("设置快捷键", "Set shortcut"), wsChild|wsVisible|wsTabStop, 0, 0, 10, 10, idHotkey)

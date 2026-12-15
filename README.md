@@ -11,23 +11,25 @@ Everything else follows from that one property.
 - Bundles a private MinGit (`dist/git`, no ssh client, no credential manager).
   An agent cannot borrow the user's git config, credential store, or SSH keys,
   because the bundled tree only reads the config shipped beside it.
-- Stores one token in an encrypted vault (`%APPDATA%\gh-token-broker\vault.json`),
-  sealed with a passphrase (PBKDF2-SHA256 600k + AES-256-GCM). Version 3 of the
+- Stores one token in an encrypted vault (`%APPDATA%\gh-token-broker\vault.json`).
+  New vaults use Windows DPAPI by default and open automatically for the
+  current Windows account, with no passphrase to type. Passphrase mode remains
+  an explicit option (PBKDF2-SHA256 600k + AES-256-GCM). Version 3 of the
   format keeps two independently sealed blocks: a state block (lock state,
   hotkey hash, login, token type, account hash, has-token flag and token
-  fingerprint) and a token block (the token alone). The production build
-  accepts passphrase vaults only; the arena build keeps a disposable DPAPI
-  vault. A version 1 or 2 vault still opens; until it is rewritten as version 3,
-  reading its state decrypts the old single block, which also contains the
-  token. The first lock, unlock, hotkey change or save migrates it.
-- The passphrase is read from `GHTB_PASSPHRASE` in the environment of each
-  `ghgit` process. The configuration page also has a write-only passphrase
-  field: it is used for opening, saving, unlocking, locking and shortcut
-  changes in that GUI process, and is never written to disk or the audit log.
-  A freshly launched GUI asks for the passphrase and can open a vault without
-  restarting or exporting the variable first.
-- A production build does not open an old DPAPI vault. Saving the token with a
-  passphrase replaces it; the configuration page shows that migration path.
+  fingerprint) and a token block (the token alone). Both production and arena
+  builds default to DPAPI. A version 1 or 2 vault still opens; until it is
+  rewritten as version 3, reading its state decrypts the old single block,
+  which also contains the token. The first lock, unlock, hotkey change or save
+  migrates it.
+- A passphrase vault reads the passphrase from `GHTB_PASSPHRASE` in the
+  environment of each `ghgit` process. The configuration page has an optional
+  write-only passphrase field: leave it blank to save or open a DPAPI vault;
+  fill it to open an existing passphrase vault or opt the next save into
+  passphrase mode. The field is never written to disk or the audit log.
+- DPAPI seals the vault to the Windows account, so a process running as the
+  same user can decrypt it without a prompt. It protects the vault at rest,
+  not against an agent that already has the user's Windows identity.
 - Injects the token into git through `GIT_ASKPASS` and an environment variable,
   so it never appears in `git config --list`, on disk, or in the audit log.
 - Classifies every command and refuses the ones that would hand the token or the
@@ -200,7 +202,7 @@ exercises the 200% layout without needing a scaled display.
 
 ```
 ghgit token config                  open the configuration page
-ghgit token init [--mode passphrase]         store a token from stdin
+ghgit token init [--mode dpapi|passphrase]    store a token from stdin
 ghgit token status                  show stored metadata (never the token)
 ghgit token whoami                  validate the token with GitHub
 ghgit token lock | unlock           seal or reopen the vault
@@ -211,11 +213,12 @@ ghgit -k <altered key>              verify an approval key and release its task
 ghgit <git command> [args...]       run git with the bundled tree
 ```
 
-Production `token init` accepts only `--mode passphrase`, and
-`GHTB_PASSPHRASE` must be set for it. The configuration page accepts the
-passphrase in its own write-only field, so it does not require the environment
-variable. The arena build keeps its disposable DPAPI vault unless another
-mode is chosen.
+`token init` defaults to `--mode dpapi`; `--mode passphrase` is optional
+and requires `GHTB_PASSPHRASE`. The configuration page has an optional
+write-only passphrase field: leave it blank for the automatic Windows DPAPI
+vault, or fill it to use passphrase mode. Daily use of a DPAPI vault needs no
+passphrase in either the CLI or the GUI. The arena build also defaults to its
+disposable DPAPI vault.
 
 Wrapper verbs live under `token` (plus `task new` and `-k`) so that
 `ghgit status`, `ghgit init` and `ghgit config` keep meaning what git means
