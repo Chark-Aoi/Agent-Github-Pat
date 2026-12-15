@@ -17,8 +17,14 @@ import (
 
 var uiLogMu sync.Mutex
 
+// uiLogPath deliberately does not call stateDir. uiLog is reached from
+// hideChildWindow while stateDir itself is tightening the directory's ACL, and
+// re-entering stateDir there deadlocked on stateDirOnce.
 func uiLogPath() string {
-	dir := stateDir()
+	dir := os.Getenv("GHTB_STATE_DIR")
+	if dir == "" {
+		dir = stateDirLocation()
+	}
 	if dir == "" {
 		return filepath.Join(os.TempDir(), "ghgit-ui.log")
 	}

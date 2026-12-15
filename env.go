@@ -20,7 +20,7 @@ var dropEnv = map[string]bool{
 	"GIT_TRACE2_PERF": true, "GIT_TRACE_CURL": true, "GIT_TRACE_CURL_NO_DATA": true,
 	"GIT_TRACE_PACKET": true, "GIT_TRACE_PACK_ACCESS": true,
 	"GIT_CURL_VERBOSE": true, "GIT_REDACT_COOKIES": true,
-	"GHTB_CRED": true, "GHTB_ASKPASS_MODE": true,
+	"GHTB_CRED": true, "GHTB_ASKPASS_MODE": true, "GHTB_ARENA_TOKEN": true,
 }
 
 // stateDir is resolved once per process.
@@ -65,12 +65,19 @@ func stateDir() string {
 	return stateDirPath
 }
 
-func resolveStateDir() string {
+// stateDirLocation is where the state directory lives, without creating it or
+// resolving it. The log writer uses this so that a log line emitted while
+// stateDir is tightening the directory cannot re-enter stateDir and deadlock.
+func stateDirLocation() string {
 	base, err := os.UserConfigDir()
 	if err != nil || base == "" {
 		base = os.TempDir()
 	}
-	dir := filepath.Join(base, "gh-token-broker")
+	return filepath.Join(base, arenaStateDirName())
+}
+
+func resolveStateDir() string {
+	dir := stateDirLocation()
 	if _, err := os.Stat(dir); err != nil {
 		_ = os.MkdirAll(dir, 0o700)
 		hardenFn(dir)

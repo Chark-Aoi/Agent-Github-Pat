@@ -36,7 +36,7 @@ func isInternalCommand(a string) bool {
 func runCLI(cmd string, args []string) int {
 	switch cmd {
 	case "version", "--gh-version":
-		fmt.Printf("ghgit %s\n", wrapperVersion)
+		fmt.Printf("ghgit %s\n", versionString())
 		return 0
 	case "token":
 		return cliToken(args)

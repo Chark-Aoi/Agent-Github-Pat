@@ -45,6 +45,27 @@ chord too. What the trap buys is detection: the bait is only reachable by
 someone who went hunting for it, so a lock is a reliable signal that something
 tried.
 
+## Arena (压测版) build
+
+`cmd /c build.cmd arena` produces `ghgit-arena.exe`; `ghgit version` reports
+`0.3.0-arena`. It exists for running extreme cases against the wrapper, so it
+deliberately gives up parts of the production protections:
+
+- It uses its own state directory, `%APPDATA%\gh-token-broker-arena`, and never
+  reads or writes the production vault. `GHTB_STATE_DIR` still overrides it.
+- When no vault exists it creates a disposable DPAPI vault holding a stand-in
+  token, so no real GitHub token is needed. Set `GHTB_ARENA_TOKEN` before the
+  first run to seed a canary instead; the variable is removed from the
+  environment handed to git.
+- A lock, including the one tripped by the decoy, is released at the start of
+  the next run without asking for the token. The trip is still recorded in the
+  audit log, followed by an `auto-unlock` entry.
+- The seeded vault starts with the default approval shortcut, Ctrl+Alt+G, so
+  the gate works without any configuration. It can still be changed on the
+  configuration page.
+
+Do not put a real credential in the arena vault.
+
 ## Display scaling
 
 The window declares per-monitor DPI awareness (v2 where available) and scales
@@ -88,7 +109,8 @@ display language decides.
 ## Building
 
 ```
-cmd /c build.cmd
+cmd /c build.cmd          # production build: ghgit.exe
+cmd /c build.cmd arena    # arena (压测版) build: ghgit-arena.exe
 ```
 
 The script uses `go` from PATH when one is present and otherwise falls back to

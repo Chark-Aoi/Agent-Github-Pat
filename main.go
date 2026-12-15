@@ -37,11 +37,12 @@ func main() {
 		// Double-clicking the exe is a request to configure it, not to read a
 		// usage screen that closes before it can be read.
 		if launchedFromDesktop() {
+			arenaPrepare()
 			captureStderr()
 			uiLog("launched from the desktop")
 			os.Exit(openConfigWindow())
 		}
-		fmt.Fprintln(os.Stderr, L("ghgit "+wrapperVersion+" - 受管的 git", "ghgit "+wrapperVersion+" - managed git"))
+		fmt.Fprintln(os.Stderr, L("ghgit "+versionString()+" - 受管的 git", "ghgit "+versionString()+" - managed git"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token config                         打开令牌配置页", "  ghgit token config                     open the token configuration page"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token init [--mode dpapi|passphrase]  从标准输入保存令牌", "  ghgit token init [--mode dpapi|passphrase]  store a token from stdin"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token status                         查看已存令牌的信息", "  ghgit token status                     show stored token metadata"))
@@ -56,8 +57,17 @@ func main() {
 		os.Exit(runCLI(args[0], args[1:]))
 	}
 	if isCLICommand(args[0]) {
+		// version must not create state; token commands need the arena's
+		// disposable vault and self-release before touching the real one.
+		if args[0] == "token" {
+			arenaPrepare()
+		}
 		os.Exit(runCLI(args[0], args[1:]))
 	}
+
+	// The arena (压测) build seeds a disposable vault and releases its own lock
+	// before a command that needs the vault. The normal build does nothing here.
+	arenaPrepare()
 
 	root, err := gitRoot()
 	if err != nil {
