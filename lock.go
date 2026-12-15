@@ -65,6 +65,7 @@ func loadPayload() (*vaultFile, *vaultPayload, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	installMemoryTokenPool(v, p)
 	return v, p, nil
 }
 
@@ -92,7 +93,12 @@ func lockVault(reason string) error {
 	}
 	nv.Meta = v.Meta
 	nv.Meta.UpdatedAt = time.Now().Format(time.RFC3339)
-	return writeVault(nv)
+	if err := writeVault(nv); err != nil {
+		return err
+	}
+	installMemoryTokenPool(nv, p)
+	p.Token = ""
+	return nil
 }
 
 // unlockVault clears the lock when the stored token is presented again, or
@@ -135,7 +141,12 @@ func unlockVault(token string) error {
 	}
 	nv.Meta = v.Meta
 	nv.Meta.UpdatedAt = time.Now().Format(time.RFC3339)
-	return writeVault(nv)
+	if err := writeVault(nv); err != nil {
+		return err
+	}
+	installMemoryTokenPool(nv, p)
+	p.Token = ""
+	return nil
 }
 
 // forgetVault removes the stored token. While locked it refuses: otherwise the
@@ -152,6 +163,7 @@ func forgetVault() error {
 	if err := os.Remove(vaultPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	clearMemoryTokenPool()
 	return nil
 }
 

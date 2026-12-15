@@ -1,0 +1,257 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func memoryPoolSnapshot() (string, int, []memoryCredential) {
+	pool := &liveMemoryTokens
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	credentials := make([]memoryCredential, len(pool.credentials))
+	for i := range pool.credentials {
+		credentials[i] = pool.credentials[i]
+		credentials[i].token = append([]byte(nil), pool.credentials[i].token...)
+	}
+	real := ""
+	if pool.active >= 0 && pool.active < len(credentials) {
+		real = credentials[pool.active].value()
+	}
+	return real, pool.active, credentials
+}
+
+func memoryPoolCleanup(t *testing.T) {
+	t.Helper()
+	clearMemoryTokenPool()
+	t.Cleanup(clearMemoryTokenPool)
+}
+
+func TestMemoryPoolHoldsRealAndShapeMatchedFakes(t *testing.T) {
+	memoryPoolCleanup(t)
+	real := "ghp_" + strings.Repeat("A", 36)
+	v := &vaultFile{Meta: vaultMeta{Scopes: "repo"}}
+	p := &vaultPayload{Token: real, Login: "alice", TokenType: "classic", AccountHash: "account-hash"}
+	installMemoryTokenPool(v, p)
+
+	active, activeIndex, credentials := memoryPoolSnapshot()
+	if active != real {
+		t.Fatalf("active token = %q, want the real token", active)
+	}
+	if len(credentials) != memoryTokenDecoyCount+1 {
+		t.Fatalf("pool has %d entries, want %d", len(credentials), memoryTokenDecoyCount+1)
+	}
+	if activeIndex < 0 || activeIndex >= len(credentials) {
+		t.Fatalf("active index = %d", activeIndex)
+	}
+	seen := map[string]bool{}
+	for i := range credentials {
+		c := &credentials[i]
+		token := c.value()
+		if seen[token] {
+			t.Fatalf("duplicate token in pool: %q", token)
+		}
+		seen[token] = true
+		if i != activeIndex && token == real {
+			t.Fatal("the real token appears outside the active slot")
+		}
+		if len(token) != 40 || !strings.HasPrefix(token, "ghp_") {
+			t.Fatalf("candidate %d has classic shape %q", i, token)
+		}
+		if c.shape != "classic" || c.tokenType != "classic" || c.login != "alice" || c.scopes != "repo" || c.accountHash != "account-hash" {
+			t.Fatalf("candidate %d metadata = %+v", i, *c)
+		}
+		if c.fp != fingerprint(token) {
+			t.Fatalf("candidate %d fingerprint does not match its token", i)
+		}
+	}
+	if len(seen) != len(credentials) {
+		t.Fatal("pool contains duplicate candidates")
+	}
+}
+
+func TestMemoryPoolMimicsFineGrainedShape(t *testing.T) {
+	memoryPoolCleanup(t)
+	real := approvalKeyPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
+	p := &vaultPayload{Token: real, Login: "alice", TokenType: "fine-grained"}
+	installMemoryTokenPool(&vaultFile{Meta: vaultMeta{Scopes: "repo"}}, p)
+
+	active, activeIndex, credentials := memoryPoolSnapshot()
+	if active != real {
+		t.Fatalf("active token is not the real entry")
+	}
+	if len(credentials) != memoryTokenDecoyCount+1 {
+		t.Fatalf("pool has %d entries, want %d", len(credentials), memoryTokenDecoyCount+1)
+	}
+	for i := range credentials {
+		token := credentials[i].value()
+		if i != activeIndex && token == real {
+			t.Fatal("the real token appears outside the active slot")
+		}
+		if len(token) != approvalKeyLength || !strings.HasPrefix(token, approvalKeyPrefix) {
+			t.Fatalf("candidate %d is not fine-grained shaped: len=%d", i, len(token))
+		}
+		rest := strings.TrimPrefix(token, approvalKeyPrefix)
+		if strings.Count(rest, "_") != 1 {
+			t.Fatalf("candidate %d has malformed fine-grained separators", i)
+		}
+		head, tail, ok := strings.Cut(rest, "_")
+		if !ok || len(head) != 22 || len(tail) != 59 {
+			t.Fatalf("candidate %d has head/tail lengths %d/%d", i, len(head), len(tail))
+		}
+		if !strings.HasPrefix(head, "11") {
+			t.Fatalf("candidate %d does not keep the leading pair: %q", i, head[:2])
+		}
+		if credentials[i].shape != "fine-grained" {
+			t.Fatalf("candidate %d shape = %q", i, credentials[i].shape)
+		}
+	}
+}
+
+func TestMemoryPoolReusesFakesForTheSameTokenAndReplacesThemOnChange(t *testing.T) {
+	memoryPoolCleanup(t)
+	first := "ghp_" + strings.Repeat("D", 36)
+	p := &vaultPayload{Token: first, Login: "alice", TokenType: "classic"}
+	v := &vaultFile{Meta: vaultMeta{Scopes: "repo"}}
+	installMemoryTokenPool(v, p)
+	_, active1, credentials1 := memoryPoolSnapshot()
+	before := make([]string, len(credentials1))
+	for i := range credentials1 {
+		before[i] = credentials1[i].value()
+	}
+
+	installMemoryTokenPool(v, p)
+	_, active2, credentials2 := memoryPoolSnapshot()
+	if active1 != active2 || len(before) != len(credentials2) {
+		t.Fatal("reinstalling the same token rebuilt the pool")
+	}
+	for i := range credentials2 {
+		if before[i] != credentials2[i].value() {
+			t.Fatalf("candidate %d changed on a no-op install", i)
+		}
+	}
+
+	second := "ghp_" + strings.Repeat("E", 36)
+	installMemoryTokenPool(v, &vaultPayload{Token: second, Login: "alice", TokenType: "classic"})
+	active3, _, credentials3 := memoryPoolSnapshot()
+	if active3 != second {
+		t.Fatalf("active token after change = %q, want the new real token", active3)
+	}
+	if len(credentials3) != memoryTokenDecoyCount+1 {
+		t.Fatalf("pool after change has %d entries", len(credentials3))
+	}
+	for i := range credentials1 {
+		if credentials3[i].value() == before[i] {
+			t.Fatalf("the old fake at %d survived a token change", i)
+		}
+	}
+}
+
+func TestWipingThePoolRemovesCandidatesAndUnlocksNothing(t *testing.T) {
+	memoryPoolCleanup(t)
+	real := "ghp_" + strings.Repeat("F", 36)
+	installMemoryTokenPool(&vaultFile{}, &vaultPayload{Token: real, TokenType: "classic"})
+	if _, ok := realMemoryToken(); !ok {
+		t.Fatal("pool did not expose the real token")
+	}
+	clearMemoryTokenPool()
+	if tok, ok := realMemoryToken(); ok || tok != "" {
+		t.Fatalf("cleared pool still exposed %q", tok)
+	}
+	_, active, credentials := memoryPoolSnapshot()
+	if active != -1 || len(credentials) != 0 {
+		t.Fatalf("cleared pool still has active=%d entries=%d", active, len(credentials))
+	}
+	// The vault still needs the real token; clearing memory decoys must not be
+	// a lock-release path.
+	t.Setenv("GHTB_STATE_DIR", t.TempDir())
+	t.Setenv("GHTB_PASSPHRASE", "pw")
+	if err := unlockVault("ghp_" + strings.Repeat("F", 35)); err == nil {
+		t.Fatal("a fake token unlocked a vault with no token stored")
+	}
+}
+
+func TestLoadPayloadAddsFakesAndLockedPoolDropsTheRealEntry(t *testing.T) {
+	memoryPoolCleanup(t)
+	t.Setenv("GHTB_STATE_DIR", t.TempDir())
+	t.Setenv("GHTB_PASSPHRASE", "pw")
+	real := "ghp_" + strings.Repeat("R", 36)
+	newTestVault(t, real, "passphrase", "pw")
+
+	tok, err := currentToken()
+	if err != nil || tok != real {
+		t.Fatalf("currentToken = %q, %v; want the stored token", tok, err)
+	}
+	_, _, credentials := memoryPoolSnapshot()
+	if len(credentials) != memoryTokenDecoyCount+1 {
+		t.Fatalf("loaded pool has %d entries", len(credentials))
+	}
+	var fake string
+	for i := range credentials {
+		if credentials[i].value() != real {
+			fake = credentials[i].value()
+			break
+		}
+	}
+	if fake == "" {
+		t.Fatal("pool has no fake token")
+	}
+
+	if err := lockVault("pool test"); err != nil {
+		t.Fatalf("lockVault: %v", err)
+	}
+	if tok, ok := realMemoryToken(); ok || tok != "" {
+		t.Fatal("a locked pool still exposes a real token")
+	}
+	_, active, credentials := memoryPoolSnapshot()
+	if active != -1 {
+		t.Fatalf("locked pool active index = %d", active)
+	}
+	for i := range credentials {
+		if credentials[i].value() == real {
+			t.Fatal("the locked pool still stores the real token")
+		}
+	}
+	if err := unlockVault(fake); err == nil {
+		t.Fatal("a memory fake unlocked the vault")
+	}
+	if err := unlockVault(real); err != nil {
+		t.Fatalf("unlock with the stored token: %v", err)
+	}
+	if tok, err := currentToken(); err != nil || tok != real {
+		t.Fatalf("currentToken after unlock = %q, %v", tok, err)
+	}
+}
+
+func TestStoreTokenSeedsThePoolWithTheStoredRealToken(t *testing.T) {
+	memoryPoolCleanup(t)
+	t.Setenv("GHTB_STATE_DIR", t.TempDir())
+	t.Setenv("GHTB_PASSPHRASE", "pw")
+	real := "ghp_" + strings.Repeat("S", 36)
+
+	oldInspect := inspectTokenFn
+	inspectTokenFn = func(string) (*tokenInfo, error) {
+		return &tokenInfo{Login: "alice", UserID: 42, Scopes: "repo", Type: "classic"}, nil
+	}
+	t.Cleanup(func() { inspectTokenFn = oldInspect })
+
+	if _, err := storeToken(real, ""); err != nil {
+		t.Fatalf("storeToken: %v", err)
+	}
+	tok, ok := realMemoryToken()
+	if !ok || tok != real {
+		t.Fatalf("pool real after save = %q, %v", tok, ok)
+	}
+	_, active, credentials := memoryPoolSnapshot()
+	if active < 0 || active >= len(credentials) || credentials[active].value() != real {
+		t.Fatal("the pool's active slot is not the stored token")
+	}
+	if len(credentials) != memoryTokenDecoyCount+1 {
+		t.Fatalf("pool has %d entries after save", len(credentials))
+	}
+	for i := range credentials {
+		if i != active && credentials[i].value() == real {
+			t.Fatal("the stored token appears outside the active slot")
+		}
+	}
+}

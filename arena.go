@@ -118,6 +118,8 @@ func releaseArenaLock() {
 		fmt.Fprintln(os.Stderr, LF("ghgit 压测版：无法写回测试令牌库：%v", "ghgit arena: could not write the test vault: %v", err))
 		return
 	}
+	installMemoryTokenPool(nv, p)
+	p.Token = ""
 	writeAudit(auditEntry{
 		Time:     time.Now().Format(time.RFC3339),
 		Tier:     "arena",

@@ -94,6 +94,27 @@ shortcut, and a focused standard edit control can be read back via UI
 Automation or the clipboard. What the design buys is a separate per-task key,
 an explicit action to release it, and detection when the bait is used.
 
+## Token decoys in memory
+
+When a process decrypts the vault, it pre-generates 12 fake GitHub tokens with
+the same visible shape as the stored token: for a classic PAT the same prefix
+and a 36-character suffix, and for a fine-grained PAT the `github_pat_` layout
+with 93 characters and the same leading pair. The real token and the fakes live
+in one credential set with the same metadata shape, fingerprint step, holding
+logic and wipe function. The real entry is placed at a random slot. Only that
+active slot is returned for a GitHub request; unlock and `-k` use the stored
+real token directly and never consult the fake entries. Fakes never go to
+GitHub, never unlock the vault and never release a gate. While the vault is
+locked the real entry is dropped from the pool and only fake entries remain.
+Unlocking, saving or changing the token builds a fresh set; the fakes are never
+written to the vault.
+
+The pool is obfuscation, not a security boundary. A same-user process that can
+read memory and knows this code can find the active slot, and during a real
+request the selected token is still present in the request path and in git's
+`GHTB_CRED` environment. The pool makes a plain memory scan show several
+plausible tokens instead of one; it does not make the real token unreadable.
+
 ## Arena (压测版) build
 
 `cmd /c build.cmd arena` produces `ghgit-arena.exe`; `ghgit version` reports

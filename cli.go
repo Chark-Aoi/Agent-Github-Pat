@@ -223,12 +223,13 @@ func storeToken(token, mode string) (string, error) {
 		return "", ErrLocked
 	}
 
-	v, err := sealPayload(&vaultPayload{
+	payload := &vaultPayload{
 		Token:       token,
 		Login:       info.Login,
 		TokenType:   info.Type,
 		AccountHash: accountUnlockHash(info),
-	}, mode, pass)
+	}
+	v, err := sealPayload(payload, mode, pass)
 	if err != nil {
 		return "", err
 	}
@@ -242,6 +243,8 @@ func storeToken(token, mode string) (string, error) {
 	if err := writeVault(v); err != nil {
 		return "", err
 	}
+	installMemoryTokenPool(v, payload)
+	payload.Token = ""
 
 	msg := LF("已保存 %s 的令牌（模式：%s，类型：%s，权限：%q）",
 		"Stored token for %s (mode: %s, type: %s, scopes: %q)",
@@ -364,6 +367,9 @@ func currentToken() (string, error) {
 	_ = v
 	if p.Locked {
 		return "", ErrLocked
+	}
+	if tok, ok := realMemoryToken(); ok && fingerprint(tok) == fingerprint(p.Token) {
+		return tok, nil
 	}
 	return p.Token, nil
 }
