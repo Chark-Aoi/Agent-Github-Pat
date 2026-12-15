@@ -404,7 +404,7 @@ func onSave() {
 	// The honeypot check runs before anything else: a decoy token means the
 	// caller read it out of the clipboard instead of typing it.
 	if isDecoy(token) {
-		reason := L("诱饵令牌被使用了", "decoy token used")
+		reason := L("诱饵密钥被使用了", "decoy key used")
 		tripLock(reason)
 		setWindowText(hwndToken, "")
 		refreshStatus()
@@ -432,7 +432,7 @@ func onUnlock() {
 		return
 	}
 	if isDecoy(token) {
-		reason := L("诱饵令牌被使用了", "decoy token used")
+		reason := L("诱饵密钥被使用了", "decoy key used")
 		tripLock(reason)
 		setWindowText(hwndToken, "")
 		refreshStatus()

@@ -55,8 +55,12 @@ type vaultMeta struct {
 	Fp        string `json:"fingerprint,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at,omitempty"`
-	// DecoyFp fingerprints the fake token handed to whoever is automating this.
-	// It is not a secret: seeing it tells you nothing about the real token.
+	// Decoy is the current realistic-looking fake key. It is not a secret:
+	// it is bait, and storing it only lets the same bait keep working.
+	Decoy string `json:"decoy,omitempty"`
+	// DecoyHistory keeps retired bait so a delayed use is still caught.
+	DecoyHistory []string `json:"decoy_history,omitempty"`
+	// DecoyFp fingerprints the legacy fake token from older builds.
 	DecoyFp string `json:"decoy_fingerprint,omitempty"`
 }
 

@@ -2,9 +2,7 @@
 
 package main
 
-import (
-	"time"
-)
+import "time"
 
 var (
 	pGetAsyncKeyState = user32.NewProc("GetAsyncKeyState")
@@ -43,6 +41,17 @@ func isModifier(vk int) bool {
 	return false
 }
 
+// isMouseButton keeps the mouse out of a keyboard chord. GetAsyncKeyState
+// reports the mouse buttons in the same table as the keys (VK_LBUTTON is 1),
+// so scanning the whole range otherwise lets a click pollute the held set.
+func isMouseButton(vk int) bool {
+	switch vk {
+	case 1, 2, 4, 5, 6: // left, right, middle, X1, X2
+		return true
+	}
+	return false
+}
+
 // chordState is the keyboard as it stands right now: the four modifier groups
 // plus every other key that is held.
 type chordState struct {
@@ -62,7 +71,7 @@ func readChord() chordState {
 	c.shift = keyDown(vkShift) || keyDown(vkLShift) || keyDown(vkRShift)
 	c.win = keyDown(vkLWin) || keyDown(vkRWin)
 	for vk := 1; vk < 255; vk++ {
-		if isModifier(vk) {
+		if isModifier(vk) || isMouseButton(vk) {
 			continue
 		}
 		if keyDown(vk) {
@@ -99,7 +108,7 @@ func readChordIgnoring(ignore *[256]bool) chordState {
 	winL, winR := down(vkLWin), down(vkRWin)
 	c.win = winL || winR
 	for vk := 1; vk < 255; vk++ {
-		if isModifier(vk) {
+		if isModifier(vk) || isMouseButton(vk) {
 			continue
 		}
 		if down(vk) {
@@ -155,15 +164,20 @@ func pollHotkey(target string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 
 	// Whatever is held when the wait starts must not count, otherwise approving
-	// a command while leaning on a key would fire instantly.
-	baseline := readChord()
-
+	// a command while leaning on a key would fire instantly. Keep ignoring those
+	// keys until they are released: leaving them in the held set would change
+	// the chord's hash, so a key that never got released (or was left down by a
+	// test) would make the shortcut impossible to press.
+	var ignore [256]bool
+	for vk := 1; vk < 256; vk++ {
+		if !isMouseButton(vk) {
+			ignore[vk] = keyDown(vk)
+		}
+	}
 	for time.Now().Before(deadline) {
-		c := readChord()
-		if !c.empty() && !sameChord(c, baseline) {
-			if hashCombo(c.combo()) == target {
-				return true
-			}
+		c := readChordIgnoring(&ignore)
+		if !c.empty() && hashCombo(c.combo()) == target {
+			return true
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

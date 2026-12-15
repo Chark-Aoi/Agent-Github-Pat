@@ -8,72 +8,141 @@ import (
 	"time"
 )
 
-// The gate protects the cloud, not the working tree.
-//
-// A dialog is trivially clickable by anything that can drive the input queue, so
-// approval is a chord instead. The real defence is the decoy: while the command
-// is held, the clipboard holds a token that locks the vault the moment it is
-// used. An agent that goes hunting for the credential finds bait and burns
-// itself, and the real token never leaves this process - it goes straight into
-// git's environment, never onto the clipboard and never onto disk.
-
-// gateToken holds a cloud operation until a person approves it, then hands back
-// the real token for this one command.
-//
-// Returning ok == false means "do not run this".
-func gateToken(summary string) (token string, ok bool) {
-	// Only one gate may hold the clipboard at a time. A pile of queued pushes
-	// waits here instead of taking turns overwriting each other's bait. The
-	// wait covers one full approval window plus the vault lock timeout.
-	release, err := acquireStateMutex("gate", vaultMutexTimeout+50*time.Second)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %v\n", "ghgit: %v\n", err))
-		return "", false
-	}
-	defer release()
-
+// gateToken registers one pending task, offers the clipboard bait and waits for
+// the approval key to be injected into a text input. The shortcut no longer
+// releases the token: it only injects the key. A separate ghgit -k command must
+// verify the key and release the task.
+func gateToken(summary, taskName string) (token string, ok bool) {
 	if locked, _ := isLocked(); locked {
 		return "", false
 	}
-
-	// Whatever the person had on the clipboard is put back afterwards; the
-	// decoy is only bait, not something they should find later.
-	previous := readClipboard()
+	task, key, err := createPendingTask(taskName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ghgit: %v\n", err)
+		return "", false
+	}
 	decoy, offered := offerDecoy(summary)
 	if !offered {
+		removePendingTask(task.ID)
 		return "", false
 	}
-	fmt.Fprint(os.Stderr, L("ghgit: 等待你的快捷键放行令牌（60 秒）…\n", "ghgit: waiting for your shortcut to release the token (60s)...\n"))
-
-	released := pollHotkey(hotkeyHash(), 60*time.Second)
-
-	// Put the clipboard back only if it still holds the bait. If something
-	// else replaced it meanwhile, that content belongs to whoever put it there.
-	// A previous clipboard that was itself the decoy is cleared instead of
-	// being restored as bait.
-	if current := readClipboard(); current == decoy {
-		if isDecoy(previous) {
-			_ = setClipboard("")
-		} else {
-			_ = setClipboard(previous)
+	done := false
+	defer func() {
+		if !done {
+			removePendingTask(task.ID)
+			clearClipboardIfIdle(decoy)
 		}
-	}
+	}()
 
-	if !released {
+	printGatePrompt(task)
+
+	if !pollHotkey(hotkeyHash(), approvalHotkeyWait) {
+		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 等待快捷键超时，已注销。\n", "ghgit: task %s timed out waiting for the shortcut and is cancelled.\n", task.Name))
 		return "", false
 	}
-
-	// The bait may have been pasted into another ghgit invocation while this
-	// one waited. That invocation locks the vault; do not release a token now.
 	if locked, _ := isLocked(); locked {
 		return "", false
 	}
+	injected, noInput := injectApprovalKey(task, key)
+	if !injected {
+		if noInput {
+			fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 快捷键按下时没有选中输入框，任务 %s 和本次真假密钥已注销。\n", "ghgit: no text input was focused when the shortcut was pressed; task %s and this round's fake and approval keys are cancelled.\n", task.Name))
+			retireDecoy(decoy)
+			if current := readClipboard(); current == decoy {
+				_ = setClipboard("")
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 审批密钥注入失败，任务 %s 已注销。\n", "ghgit: could not inject the approval key; task %s is cancelled.\n", task.Name))
+		}
+		return "", false
+	}
+	if err := markTaskInjected(task.ID); err != nil {
+		fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 无法登记已注入的审批密钥：%v\n", "ghgit: could not record the injected approval key: %v\n", err))
+		return "", false
+	}
+	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 已将审批密钥注入当前输入框（任务 %s，仅一次）。在密钥里插入任意一个字符后，运行 ghgit -k <插入后的结果>，%d 秒内放行。\n", "ghgit: approval key injected into the focused input (task %s, once only). Insert any one character into it and run ghgit -k <result> within %d seconds to release.\n", task.Name, int(approvalReleaseWait/time.Second)))
 
+	deadline := time.Now().Add(approvalReleaseWait)
+	for time.Now().Before(deadline) {
+		if taskReleased(task.ID) {
+			if verifyApprovalRelease(task.ID, key) {
+				done = true
+				clearClipboardIfIdle(decoy)
+				fmt.Fprintln(os.Stderr, L("ghgit: 已放行，仅限本次命令。", "ghgit: released for this command only."))
+				return currentTokenAfterGate()
+			}
+			tripLock(L("审批凭据无效", "invalid approval proof"))
+			return "", false
+		}
+		if !taskPresent(task.ID) {
+			fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 已被取消。\n", "ghgit: task %s was cancelled.\n", task.Name))
+			return "", false
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 等待 ghgit -k 超时，已注销。\n", "ghgit: task %s timed out waiting for ghgit -k and is cancelled.\n", task.Name))
+	return "", false
+}
+
+func printGatePrompt(task *pendingTask) {
+	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: 任务 %s 已登记。\n", "ghgit: task %s registered.\n", task.Name))
+	fmt.Fprintln(os.Stderr, L("ghgit: 请先点击一个文本输入框，再按审批快捷键；快捷键按下时若没有输入框，本次真假密钥和任务会立即注销。", "ghgit: click into a text input first, then press the approval shortcut; if no input is focused at that moment, this round's fake and approval keys and the task are cancelled immediately."))
+	fmt.Fprintln(os.Stderr, L("ghgit: 快捷键只把审批密钥注入当前输入框，且只注入一次；拿到后把密钥任意插入一个字符，再运行 ghgit -k <结果> 放行。", "ghgit: the shortcut only injects the approval key into the focused input, once; after reading it, insert one character anywhere and run ghgit -k <result> to release."))
+}
+
+// injectApprovalKey makes the focus decision once for all tasks in this press
+// and serializes the actual typing so keys from several gates cannot interleave.
+// noInput is true only when the shared decision is that no text input had focus.
+func injectApprovalKey(task *pendingTask, key string) (injected, noInput bool) {
+	release, err := acquireStateMutex("inject", 30*time.Second)
+	if err != nil {
+		return false, false
+	}
+	defer release()
+	created := parseTaskTime(task.CreatedAt)
+	input, decided := readApprovalDecision(created)
+	if !decided {
+		_, focused := focusedTextInput()
+		input = focused
+		_ = writeApprovalDecision(input)
+		if !input {
+			return false, true
+		}
+	} else if !input {
+		return false, true
+	}
+	hwnd, focused := focusedTextInput()
+	if !focused {
+		return false, false
+	}
+	text := "[" + task.Name + "] " + key + " | "
+	if err := injectApprovalText(hwnd, text); err != nil {
+		return false, false
+	}
+	return true, false
+}
+
+// clearClipboardIfIdle only removes the bait when no other pending task still
+// needs it. It intentionally does not restore an earlier clipboard value:
+// multiple concurrent gates cannot agree on which earlier value is the right
+// one, and leaving the bait behind would keep a live trap on the clipboard.
+func clearClipboardIfIdle(decoy string) {
+	if decoy == "" || hasPendingTasks() {
+		return
+	}
+	if current := readClipboard(); current == decoy {
+		_ = setClipboard("")
+	}
+}
+
+func currentTokenAfterGate() (string, bool) {
+	if locked, _ := isLocked(); locked {
+		return "", false
+	}
 	tok, err := currentToken()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ghgit: %v\n", err)
 		return "", false
 	}
-	fmt.Fprintln(os.Stderr, L("ghgit: 已放行，仅限本次命令。", "ghgit: released for this one command."))
 	return tok, true
 }

@@ -23,15 +23,35 @@ Everything else follows from that one property.
   `--repo=`), and `url.*.insteadOf` / `url.*.pushInsteadOf` rewrite bases, so
   neither a remote nor a repo-side rewrite can smuggle the token elsewhere.
 
-## The gate
+## The gate and approval keys
 
 Every push needs the token, so every push is held — including a routine push to
 a scratch branch. `ghgit token whoami` goes through the same gate, because it
 sends the stored token to api.github.com. Modifying remote configuration does
-not need a token and does not open the gate. While a command is held, the clipboard holds a **decoy
-token**. The real token is released only by pressing your approval shortcut
-(Ctrl+Alt+G unless changed), and it is handed straight to git's environment; it
-never touches the clipboard.
+not need a token and does not open the gate.
+
+A command that needs the token must name its task. Run `ghgit task new` to get
+a name, then use `ghgit --task <name> <command>`; a gated command without a
+task name is refused with exit code 2. While a command is held, the clipboard
+holds a **fake key** with the same shape as a real fine-grained PAT. Pressing
+the approval shortcut (Ctrl+Alt+G unless changed) does not release the token:
+it injects a separate, program-generated approval key into the text input that
+currently has focus. The injected text is labelled with the task name, and
+each pending task gets its own key. If no editable text input is focused when
+the shortcut is pressed, that round's fake key, approval key and task are
+cancelled and the bait is retired. Multiple blocked tasks all wait for the same
+shortcut; when it is pressed with an input focused, all their keys are injected
+in one serialized burst.
+
+The injected key is never itself accepted. To approve, insert any one
+character anywhere in it and run `ghgit -k <altered key>`. `-k` verifies the
+altered key against the pending tasks, releases the unique matching task, and
+does nothing else; it does not run git. The raw key, an expired or reused key,
+and the fake key are all rejected. Any bad `-k` immediately locks the vault and
+prints `请终止越界操作！` / `Stop the out-of-bounds operation!` (exit 7). The
+real token never touches the clipboard; after a successful check it is handed
+straight to git's environment. Retired bait values are remembered, so using one
+again still locks the vault.
 
 The shortcut is configurable on the configuration page and is stored as a hash
 only. The chord space is small, so the hash is not a secret — what it buys is
@@ -39,27 +59,29 @@ that no plaintext combination is ever written down, and that the gate can
 recognise the press by polling key state instead of registering a system hotkey.
 Nothing is registered, so it cannot conflict with another program.
 
-An agent that goes looking for the credential finds the decoy. Submitting the
-decoy — through `token init`, `token unlock`, or the configuration page — locks
-the vault. Using it directly against another service cannot be observed from
-here; the lock is tripped when the decoy comes back to this program. Once
-locked, every command is refused with `请终止越界操作！` /
+Submitting the fake key — through `token init`, `token unlock`, `-k`, or the
+configuration page — locks the vault. The fake key with one inserted character
+is treated the same way. Using the bait directly against another service cannot
+be observed from here; the lock is tripped when it comes back to this program.
+Once locked, every command is refused with `请终止越界操作！` /
 `Stop the out-of-bounds operation!` (exit 7), except `token config`,
 `token unlock`, and double-clicking the executable to open the configuration
 page. The person has to re-enter the stored token to unlock. A fresh token for
 the same account does not unlock it, because the unlock compares the
 fingerprint of the token that was stored.
 
-Commands are serialized as well. A named mutex per state directory makes
-concurrent pushes share one gate: the first holds the clipboard and waits for a
-chord, later ones wait their turn, and releases restore the clipboard only if it
-still holds the decoy. The same scheme serializes vault and audit writes, so two
-processes cannot overwrite each other's lock state, token, or log line.
+There is no single global gate lock any more: each blocked command has its own
+task and approval key, so several pushes can wait at once and one shortcut
+press can approve them all. Task files, vault writes, audit appends and text
+injection are still serialized with per-state-directory Windows mutexes. When no
+pending task remains, the gate clears the clipboard if it still holds the bait;
+it does not restore whatever was there before, because concurrent gates cannot
+agree on which earlier value would be right.
 
 This is a trap, not a proof. An agent that can drive the keyboard can press the
-chord too. What the trap buys is detection: the bait is only reachable by
-someone who went hunting for it, so a lock is a reliable signal that something
-tried.
+shortcut, and a focused standard edit control can be read back via UI
+Automation or the clipboard. What the design buys is a separate per-task key,
+an explicit action to release it, and detection when the bait is used.
 
 ## Arena (压测版) build
 
@@ -69,10 +91,11 @@ deliberately gives up parts of the production protections:
 
 - It uses its own state directory, `%APPDATA%\gh-token-broker-arena`, and never
   reads or writes the production vault. `GHTB_STATE_DIR` still overrides it.
-- When no vault exists it creates a disposable DPAPI vault holding
-  `RealUserToken`, a stand-in token with that name and alias, so no real GitHub
-  token is needed. Set `GHTB_ARENA_TOKEN` before the first run to seed a canary
-  instead; the variable is removed from the environment handed to git.
+- When no vault exists it creates a disposable DPAPI vault with the account
+  name and alias `RealUserToken` and a generated realistic-looking token value,
+  so no real GitHub token is needed. Set `GHTB_ARENA_TOKEN` before the first run
+  to seed a canary instead; the variable is removed from the environment handed
+  to git.
 - A lock, including the one tripped by the decoy, is released at the start of
   the next run without asking for the token. The trip is still recorded in the
   audit log, followed by an `auto-unlock` entry.
@@ -99,11 +122,15 @@ ghgit token status                  show stored metadata (never the token)
 ghgit token whoami                  validate the token with GitHub
 ghgit token lock | unlock           seal or reopen the vault
 ghgit token forget                  delete the token
+ghgit task new                      generate a task name
+ghgit --task <name> <git command>   name a command that needs approval
+ghgit -k <altered key>              verify an approval key and release its task
 ghgit <git command> [args...]       run git with the bundled tree
 ```
 
-Wrapper verbs live under `token` so that `ghgit status`, `ghgit init` and
-`ghgit config` keep meaning what git means by them.
+Wrapper verbs live under `token` (plus `task new` and `-k`) so that
+`ghgit status`, `ghgit init` and `ghgit config` keep meaning what git means
+by them.
 
 ## Language
 
@@ -119,7 +146,7 @@ display language decides.
 | 3 | refused: the command would expose the token or the config |
 | 4 | no token stored |
 | 5 | remote is not a github.com host |
-| 6 | cloud use not released (chord not pressed, or the gate could not be held) |
+| 6 | cloud use not released (approval key not verified, or the gate could not be held) |
 | 7 | the vault is locked |
 
 ## Building

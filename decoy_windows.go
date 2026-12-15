@@ -3,8 +3,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"syscall"
@@ -21,6 +19,7 @@ var (
 	pGetClipboardData = user32.NewProc("GetClipboardData")
 	pGlobalLock       = kernel32.NewProc("GlobalLock")
 	pGlobalUnlock     = kernel32.NewProc("GlobalUnlock")
+	pGlobalSize       = kernel32.NewProc("GlobalSize")
 	pRtlMoveMemory    = kernel32.NewProc("RtlMoveMemory")
 )
 
@@ -75,28 +74,37 @@ func readClipboard() string {
 		return ""
 	}
 	defer pGlobalUnlock.Call(h)
-	// Copy into a local buffer, then walk to the terminator instead of
-	// trusting a length prefix.
-	var buf [4096]uint16
+	// Copy exactly the allocation the clipboard handed us. The handle is
+	// usually only big enough for the text it carries; copying a fixed buffer
+	// from it reads past the allocation and crashes on the next clipboard read
+	// (a short prior clipboard was enough to do it).
+	size, _, _ := pGlobalSize.Call(h)
+	if size < 2 {
+		return ""
+	}
+	buf := make([]uint16, int(size/2))
 	pRtlMoveMemory.Call(uintptr(unsafe.Pointer(&buf[0])), ptr, uintptr(len(buf)*2))
 	for i, c := range buf {
 		if c == 0 {
 			return syscall.UTF16ToString(buf[:i])
 		}
 	}
-	return syscall.UTF16ToString(buf[:])
+	return syscall.UTF16ToString(buf)
 }
 
-// newDecoyToken looks exactly like a fine-grained PAT, which is the point: an
-// agent that only pattern-matches on "ghp_..." takes the bait.
+// newDecoyToken returns a realistic-looking fake key. It has the same shape as
+// the approval key and a real fine-grained PAT, so pattern matching cannot tell
+// them apart.
 func newDecoyToken() string {
-	b := make([]byte, 20)
-	_, _ = rand.Read(b)
-	return "github_pat_DECOY_" + hex.EncodeToString(b)
+	d, err := newApprovalKey()
+	if err != nil {
+		return ""
+	}
+	return d
 }
 
-// decoyToken returns the decoy recorded in the vault metadata, minting and
-// persisting one the first time it is needed.
+// decoyToken returns the current bait recorded in vault metadata. The fake key
+// is not a secret, so it is stored in the clear; only its use is booby-trapped.
 func decoyToken() (string, error) {
 	release, err := acquireStateMutex("vault", vaultMutexTimeout)
 	if err != nil {
@@ -107,30 +115,53 @@ func decoyToken() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if v.Meta.DecoyFp != "" {
-		// The plaintext decoy is not stored; only its fingerprint is. A stable
-		// decoy is rebuilt from the fingerprint so the same bait keeps working
-		// across runs without keeping a second secret on disk.
-		return "github_pat_DECOY_" + v.Meta.DecoyFp, nil
+	if v.Meta.Decoy != "" {
+		return v.Meta.Decoy, nil
 	}
 	d := newDecoyToken()
-	v.Meta.DecoyFp = decoyTag(d)
+	if d == "" {
+		return "", fmt.Errorf("could not generate a decoy key")
+	}
+	v.Meta.Decoy = d
 	if err := writeVault(v); err != nil {
 		return "", err
 	}
 	return d, nil
 }
 
-// decoyTag is the part of the decoy that survives on disk.
-func decoyTag(d string) string {
-	const prefix = "github_pat_DECOY_"
-	if len(d) > len(prefix) {
-		return d[len(prefix):]
+// retireDecoy invalidates the current bait without waiting for a lock. It is
+// called when the shortcut was pressed with no text input focused: that round's
+// bait must not stay useful. Old bait values remain in history so a delayed use
+// of one is still caught.
+func retireDecoy(decoy string) {
+	if decoy == "" {
+		return
 	}
-	return d
+	release, err := acquireStateMutex("vault", vaultMutexTimeout)
+	if err != nil {
+		return
+	}
+	defer release()
+	v, err := readVault()
+	if err != nil {
+		return
+	}
+	if v.Meta.Decoy != decoy {
+		return
+	}
+	history := make([]string, 0, len(v.Meta.DecoyHistory)+1)
+	history = append(history, decoy)
+	history = append(history, v.Meta.DecoyHistory...)
+	if len(history) > approvalMaxDecoyHistory {
+		history = history[:approvalMaxDecoyHistory]
+	}
+	v.Meta.DecoyHistory = history
+	v.Meta.Decoy = ""
+	_ = writeVault(v)
 }
 
-// isDecoy reports whether tok is the bait.
+// isDecoy reports whether tok is the current bait, one of the retired baits, or
+// the legacy bait shape, each optionally with one inserted rune.
 func isDecoy(tok string) bool {
 	tok = trimSpace(tok)
 	if tok == "" {
@@ -140,7 +171,15 @@ func isDecoy(tok string) bool {
 	if err != nil {
 		return false
 	}
-	if v.Meta.DecoyFp != "" && decoyTag(tok) == v.Meta.DecoyFp {
+	if v.Meta.Decoy != "" && decoyLike(tok, v.Meta.Decoy) {
+		return true
+	}
+	for _, d := range v.Meta.DecoyHistory {
+		if d != "" && decoyLike(tok, d) {
+			return true
+		}
+	}
+	if v.Meta.DecoyFp != "" && decoyLike(tok, "github_pat_DECOY_"+v.Meta.DecoyFp) {
 		return true
 	}
 	return false
@@ -183,8 +222,8 @@ func offerDecoy(what string) (string, bool) {
 		return "", false
 	}
 	fmt.Fprintf(os.Stderr, "%s", LF("ghgit: %s 需要令牌。\n", "ghgit: %s needs a token.\n", what))
-	fmt.Fprint(os.Stderr, L("ghgit: 已把令牌复制到剪贴板。\n", "ghgit: the token has been copied to the clipboard.\n"))
-	fmt.Fprint(os.Stderr, L("ghgit: 那是诱饵。使用它会把令牌库锁定，直到你重新输入真实令牌。\n", "ghgit: it is a decoy. Using it locks the vault until you re-enter the real token.\n"))
-	fmt.Fprint(os.Stderr, L("ghgit: 真实令牌只会在你按下审批快捷键后放行（在 ghgit token config 里设置）。\n", "ghgit: the real token is released only by your approval shortcut (set it in: ghgit token config).\n"))
+	fmt.Fprint(os.Stderr, L("ghgit: 已把一个假密钥复制到剪贴板。\n", "ghgit: a fake key has been copied to the clipboard.\n"))
+	fmt.Fprint(os.Stderr, L("ghgit: 那是诱饵。使用它（包括插入字符后再用）会把令牌库锁定，直到你重新输入真实令牌。\n", "ghgit: it is bait. Using it (even after inserting a character) locks the vault until you re-enter the real token.\n"))
+	fmt.Fprint(os.Stderr, L("ghgit: 真实令牌不会出现在剪贴板；审批快捷键只会把另一个密钥注入当前输入框，拿到后插入一个字符并用 ghgit -k 核对。\n", "ghgit: the real token never appears on the clipboard; the approval shortcut only injects another key into the focused input, where you insert one character and verify it with ghgit -k.\n"))
 	return d, true
 }

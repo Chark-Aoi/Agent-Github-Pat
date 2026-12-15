@@ -75,6 +75,22 @@ func main() {
 		}
 	}
 
+	parsed, taskName, err := extractTaskFlag(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ghgit: %v\n", err)
+		os.Exit(2)
+	}
+	args = parsed
+	requestedTaskName = taskName
+	if requestedTaskName != "" {
+		normalized, nameErr := normalizeTaskName(requestedTaskName)
+		if nameErr != nil {
+			fmt.Fprintf(os.Stderr, "ghgit: %v\n", nameErr)
+			os.Exit(2)
+		}
+		requestedTaskName = normalized
+	}
+
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, L("ghgit "+versionString()+" - 受管的 git", "ghgit "+versionString()+" - managed git"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token config                         打开令牌配置页", "  ghgit token config                     open the token configuration page"))
@@ -83,8 +99,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, L("  ghgit token whoami                         向 GitHub 校验令牌", "  ghgit token whoami                     validate the token with GitHub"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token lock | unlock                  锁定或重新打开令牌库", "  ghgit token lock | unlock              seal or reopen the vault"))
 		fmt.Fprintln(os.Stderr, L("  ghgit token forget                         删除已存的令牌", "  ghgit token forget                     delete the stored token"))
+		fmt.Fprintln(os.Stderr, L("  ghgit task new                             生成一个任务名称", "  ghgit task new                         generate a task name"))
+		fmt.Fprintln(os.Stderr, L("  ghgit --task <任务名> <git 命令> [参数...]   为需要审批的命令指定任务名", "  ghgit --task <name> <git command> [args...]  name the task for a command that needs approval"))
+		fmt.Fprintln(os.Stderr, L("  ghgit -k <错版密钥>                         插入一个字符后的审批密钥，核对并放行对应任务", "  ghgit -k <altered key>                 verify an inserted-character approval key and release its task"))
 		fmt.Fprintln(os.Stderr, L("  ghgit <git 命令> [参数...]                 用随附的 git 执行命令", "  ghgit <git command> [args...]          run git with the bundled tree"))
 		os.Exit(2)
+	}
+
+	if args[0] == "-k" {
+		arenaPrepare()
+		os.Exit(runKeyCheck(args[1:]))
 	}
 
 	if isInternalCommand(args[0]) {
@@ -141,6 +165,13 @@ func main() {
 	// gate first. Remote configuration changes do not need a token and are not
 	// gated. The real token is handed to git's environment only after the chord.
 	if cls.NeedsToken {
+		if requestedTaskName == "" {
+			entry.Decision = "deny-no-task-name"
+			writeAudit(entry)
+			fmt.Fprintln(os.Stderr, L("ghgit: 需要任务名称；先运行 ghgit task new，再用 --task <名称> 重试。", "ghgit: a task name is required; run ghgit task new, then retry with --task <name>."))
+			os.Exit(2)
+		}
+
 		// Check the destination before anyone is asked to approve anything:
 		// no point waking a person up to send the token to a stranger.
 		if hosts, err := remoteHosts(root, args); err == nil && len(hosts) > 0 {
@@ -168,7 +199,7 @@ func main() {
 			os.Exit(4)
 		}
 
-		tok, ok := gateToken(approvalSummary(cls, args))
+		tok, ok := gateToken(approvalSummary(cls, args), requestedTaskName)
 		if !ok {
 			if locked, reason := isLocked(); locked {
 				entry.Decision = "deny-locked"
@@ -178,7 +209,7 @@ func main() {
 			}
 			entry.Decision = "deny-no-approval"
 			writeAudit(entry)
-			fmt.Fprintln(os.Stderr, L("ghgit: 已拒绝 - 未放行（没按快捷键，或闸门未能保持）", "ghgit: denied - not released (chord not pressed, or the gate could not be held)"))
+			fmt.Fprintln(os.Stderr, L("ghgit: 已拒绝 - 未放行（没有核对审批密钥，或闸门未能保持）", "ghgit: denied - not released (approval key not verified, or the gate could not be held)"))
 			os.Exit(6)
 		}
 		// The gate checked the lock at release time, but another process can

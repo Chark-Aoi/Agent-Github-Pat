@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -18,11 +19,15 @@ var arenaBuild string
 
 func arenaMode() bool { return arenaBuild != "" }
 
-// RealUserToken is the arena build's stand-in for the real GitHub token. It
-// is the name shown in the vault and the default token handed to git; GitHub
-// rejects it. It exists so the paths that need some token can still be
-// exercised without ever needing a real credential.
-const RealUserToken = "github_pat_RealUserToken_PLACEHOLDER_NOT_A_REAL_CREDENTIAL"
+// arenaAccountName is the name shown in the arena vault. The stand-in token
+// value is generated in realistic fine-grained-PAT shape, so the key itself
+// does not advertise that it is a placeholder.
+const arenaAccountName = "RealUserToken"
+
+// arenaFallbackToken is used only if the system RNG fails while seeding.
+func arenaFallbackToken() string {
+	return approvalKeyPrefix + "11" + strings.Repeat("A", 20) + "_" + strings.Repeat("B", 59)
+}
 
 // arenaStateDirName keeps the arena vault away from the production vault.
 func arenaStateDirName() string {
@@ -33,12 +38,16 @@ func arenaStateDirName() string {
 }
 
 // arenaSeedToken lets a tester put a canary into the disposable vault without
-// going through GitHub validation. Without it the built-in dummy is used.
+// going through GitHub validation. Without it a realistic-looking stand-in
+// token is generated.
 func arenaSeedToken() string {
 	if v := os.Getenv("GHTB_ARENA_TOKEN"); v != "" {
 		return v
 	}
-	return RealUserToken
+	if tok, err := newApprovalKey(); err == nil {
+		return tok
+	}
+	return arenaFallbackToken()
 }
 
 // ensureArenaVault creates a disposable DPAPI vault when the arena build
@@ -58,15 +67,15 @@ func ensureArenaVault() {
 		return
 	}
 	tok := arenaSeedToken()
-	p := &vaultPayload{Token: tok, Login: "RealUserToken", HotkeyHash: defaultHotkeyHash()}
+	p := &vaultPayload{Token: tok, Login: arenaAccountName, HotkeyHash: defaultHotkeyHash()}
 	v, err := sealPayload(p, "dpapi", "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, LF("ghgit 压测版：无法创建测试令牌库：%v", "ghgit arena: could not create the test vault: %v", err))
 		return
 	}
 	v.Meta = vaultMeta{
-		Alias:     "RealUserToken",
-		Login:     "RealUserToken",
+		Alias:     arenaAccountName,
+		Login:     arenaAccountName,
 		Fp:        fingerprint(tok),
 		CreatedAt: time.Now().Format(time.RFC3339),
 	}

@@ -49,7 +49,16 @@ func writeAudit(e auditEntry) {
 
 func redactArgs(args []string) []string {
 	out := make([]string, 0, len(args))
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-k" {
+			out = append(out, a)
+			if i+1 < len(args) {
+				out = append(out, "<redacted>")
+				i++
+			}
+			continue
+		}
 		lower := strings.ToLower(a)
 		if strings.HasPrefix(lower, "http.extraheader=") ||
 			strings.HasPrefix(lower, "authorization:") ||

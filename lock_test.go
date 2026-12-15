@@ -104,11 +104,12 @@ func TestDecoyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decoy: %v", err)
 	}
-	if !strings.HasPrefix(d1, "github_pat_DECOY_") {
-		t.Fatalf("decoy does not look like a token: %q", d1)
-	}
+	assertRealisticApprovalKey(t, d1)
 	if !isDecoy(d1) {
 		t.Fatal("the decoy was not recognised")
+	}
+	if !isDecoy(d1[:10] + "x" + d1[10:]) {
+		t.Fatal("the decoy with one inserted character was not recognised")
 	}
 	if isDecoy("ghp_real") {
 		t.Fatal("the real token was mistaken for the decoy")
@@ -118,6 +119,22 @@ func TestDecoyRoundTrip(t *testing.T) {
 	d2, _ := decoyToken()
 	if d1 != d2 {
 		t.Fatalf("decoy changed between calls: %q vs %q", d1, d2)
+	}
+
+	// Retiring the bait must keep it recognisable and hand out a fresh one.
+	retireDecoy(d1)
+	if !isDecoy(d1) {
+		t.Fatal("a retired decoy was forgotten")
+	}
+	d3, err := decoyToken()
+	if err != nil {
+		t.Fatalf("new decoy after retirement: %v", err)
+	}
+	if d3 == d1 {
+		t.Fatal("the retired bait was handed out again")
+	}
+	if !isDecoy(d3) {
+		t.Fatal("the replacement bait was not recognised")
 	}
 }
 

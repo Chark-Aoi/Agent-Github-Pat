@@ -15,7 +15,7 @@ import (
 // vault summary. Only "version" is a bare verb, and git has no such command.
 func isCLICommand(a string) bool {
 	switch a {
-	case "version", "--gh-version", "token":
+	case "version", "--gh-version", "token", "task":
 		return true
 	}
 	return false
@@ -40,12 +40,25 @@ func runCLI(cmd string, args []string) int {
 		return 0
 	case "token":
 		return cliToken(args)
+	case "task":
+		return cliTask(args)
 	case "askpass":
 		if os.Getenv("GHTB_ASKPASS_MODE") != "1" {
 			return 1
 		}
 		return runAskpass(args)
 	}
+	return 2
+}
+
+// cliTask generates a task name for a command that needs approval. The name is
+// only a label; the approval key remains bound to the pending task.
+func cliTask(args []string) int {
+	if len(args) == 1 && args[0] == "new" {
+		fmt.Println(generateTaskName())
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, L("用法：ghgit task new", "usage: ghgit task new"))
 	return 2
 }
 
@@ -94,7 +107,7 @@ func cliToken(args []string) int {
 		line, _ := reader.ReadString('\n')
 		tok := strings.TrimSpace(line)
 		if isDecoy(tok) {
-			reason := L("诱饵令牌被使用了", "decoy token used")
+			reason := L("诱饵密钥被使用了", "decoy key used")
 			tripLock(reason)
 			fmt.Fprint(os.Stderr, lockSummary(reason))
 			return 7
@@ -149,7 +162,7 @@ func cliInit(args []string) int {
 	}
 
 	if isDecoy(token) {
-		reason := L("诱饵令牌被使用了", "decoy token used")
+		reason := L("诱饵密钥被使用了", "decoy key used")
 		tripLock(reason)
 		fmt.Fprint(os.Stderr, lockSummary(reason))
 		return 7
@@ -254,6 +267,12 @@ func cliWhoami() int {
 		Tier:   TierRemoteRead.String(),
 		Reason: L("查看令牌账户", "check the token account"),
 	}
+	if requestedTaskName == "" {
+		entry.Decision = "deny-no-task-name"
+		writeAudit(entry)
+		fmt.Fprintln(os.Stderr, L("ghgit whoami: 需要任务名称；先运行 ghgit task new，再用 --task <名称> 重试。", "ghgit whoami: a task name is required; run ghgit task new, then retry with --task <name>."))
+		return 2
+	}
 	// whoami sends the stored token to api.github.com, so it is a cloud
 	// operation and goes through the same gate as a push. Check for a usable
 	// vault first: a fresh install should not offer bait for nothing.
@@ -267,7 +286,7 @@ func cliWhoami() int {
 		fmt.Fprintf(os.Stderr, "ghgit whoami: %v\n", err)
 		return 1
 	}
-	tok, ok := gateToken(entry.Reason)
+	tok, ok := gateToken(entry.Reason, requestedTaskName)
 	if !ok {
 		if locked, reason := isLocked(); locked {
 			entry.Decision = "deny-locked"
@@ -277,7 +296,7 @@ func cliWhoami() int {
 		}
 		entry.Decision = "deny-no-approval"
 		writeAudit(entry)
-		fmt.Fprintln(os.Stderr, L("ghgit whoami: 已拒绝 - 未放行（没按快捷键，或闸门未能保持）", "ghgit whoami: denied - not released (chord not pressed, or the gate could not be held)"))
+		fmt.Fprintln(os.Stderr, L("ghgit whoami: 已拒绝 - 未放行（没有核对审批密钥，或闸门未能保持）", "ghgit whoami: denied - not released (approval key not verified, or the gate could not be held)"))
 		return 6
 	}
 	entry.Approved = true

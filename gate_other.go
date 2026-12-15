@@ -6,4 +6,4 @@ package main
 // Failing closed is the only safe default: a build that silently allowed cloud
 // writes would be a hole nobody notices.
 
-func gateToken(summary string) (string, bool) { return "", false }
+func gateToken(summary, taskName string) (string, bool) { return "", false }

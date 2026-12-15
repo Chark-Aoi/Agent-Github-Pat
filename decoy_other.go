@@ -6,7 +6,7 @@ import "fmt"
 
 func setClipboard(s string) error { return fmt.Errorf("clipboard is Windows-only") }
 
-func decoyToken() (string, error) { return "github_pat_DECOY_unsupported", nil }
+func decoyToken() (string, error) { return newApprovalKey() }
 
 func isDecoy(tok string) bool { return false }
 
